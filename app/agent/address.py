@@ -111,3 +111,26 @@ def matches(shipment, address):
         clean(str(actual.get(field, ""))).casefold() == clean(address[field]).casefold()
         for field in FIELDS
     )
+
+
+REVIEW = "address_review"
+
+
+def same_destination(original, proposed):
+    """Allow unit and landmark edits only when the routing fields are known."""
+    if not isinstance(original, dict):
+        return False
+
+    def street(line):
+        # Strip only an explicit unit. A bare number could identify a different building.
+        line = re.sub(r"^(?:flat|unit|room|apartment)\s*(?:no\.?\s*|#)?[a-z]?\d+[a-z0-9/-]*[ ,]+",
+                      "", line.strip(), flags=re.I)
+        return " ".join(line.casefold().replace(",", " ").split())
+
+    for field in ("city", "pincode", "line1"):
+        if not original.get(field) or not proposed.get(field):
+            return False
+    return (str(original["pincode"]).strip() == proposed["pincode"]
+            and clean(original["city"]).casefold() == clean(proposed["city"]).casefold()
+            and bool(street(original["line1"]))
+            and street(original["line1"]) == street(proposed["line1"]))

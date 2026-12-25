@@ -48,6 +48,15 @@ ADDRESS_SAVED = translations(
     "आपका डिलीवरी पता बदल दिया गया है।", "உங்கள் விநியோக முகவரி மாற்றப்பட்டது.",
     "మీ డెలివరీ చిరునామా మార్చాం.", "ನಿಮ್ಮ ವಿತರಣಾ ವಿಳಾಸವನ್ನು ಬದಲಿಸಲಾಗಿದೆ.", "Aapka delivery address update ho gaya hai.",
 )
+ADDRESS_REVIEW = translations(
+    "पता बदलने से पहले हमारी टीम इसकी जाँच करेगी। अभी पता नहीं बदला है।",
+    "முகவரியை மாற்றும் முன் எங்கள் குழு சரிபார்க்கும். முகவரி இன்னும் மாறவில்லை.",
+    "చిరునామా మార్చే ముందు మా బృందం తనిఖీ చేస్తుంది. ఇంకా చిరునామా మార్చలేదు.",
+    "ವಿಳಾಸ ಬದಲಿಸುವ ಮೊದಲು ನಮ್ಮ ತಂಡ ಪರಿಶೀಲಿಸುತ್ತದೆ. ಇನ್ನೂ ವಿಳಾಸ ಬದಲಾಗಿಲ್ಲ.",
+    "Address badalne se pehle hamari team check karegi. Abhi address change nahi hua hai.",
+)
+ADDRESS_REVIEW["en"] = "Our team will review the new address before changing it. Your delivery address hasn't changed yet."
+
 ADDRESS_CHECK = translations(
     "क्या यह पता सही है? {details}। सहेजने के लिए हाँ लिखें।",
     "இந்த முகவரி சரியா? {details}. சேமிக்க ஆம் என எழுதுங்கள்.",

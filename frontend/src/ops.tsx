@@ -6,6 +6,7 @@ import { OpsScenarios, QueueCall } from './ops-scenarios'
 import { OpsBrands } from "./ops-brands"
 import { OpsCosts, type Costs } from './ops-costs'
 import { OpsAudit } from './ops-audit'
+import { OpsTour, tourSteps, type OpsView } from './ops-tour'
 import './ops.css'
 
 declare const __DEMO_USERNAME__: string
@@ -33,6 +34,7 @@ type Case = {
   id: number | null; ndr_id: string; awb: string; reason: string | null; state: string; delivery_status: string | null }
 type Entry = { label: string; text: string; created_at: string; tone?: string; key: string }
 type Detail = Case & {
+  address_review?: { original: Record<string, string>, proposed: Record<string, string>, cursor: number }
   messages: { actor: string; text: string; created_at: string }[]
   timeline: { event: string; detail: string; created_at: string }[]
   shipment?: { brand: string | null; city: string | null; payment_mode: string | null; attempt_no: number | null; attempted_at?: string | null }
@@ -255,13 +257,18 @@ function CaseDetail({ detail, close, busy, onAction, openCall }: {
       {!entries.length && <p className="empty">Nothing recorded yet.</p>}
     </div>
     <div className="case-handoff">
-      <div>
-      {detail.state === 'needs_staff' && <strong>{detail.handoff_reason === 'brand_policy' ? 'Brand requires staff review'
+      <div className={detail.address_review ? 'address-review' : undefined}>
+      {detail.address_review ? <>
+        <strong>Address change requires approval</strong>
+        <p className="dispatch-help">Current · {Object.values(detail.address_review.original).filter(Boolean).join(', ') || 'Unavailable'}</p>
+        <p className="dispatch-help">Requested · {Object.values(detail.address_review.proposed).join(', ')}</p>
+      </> : detail.state === 'needs_staff' && <strong>{detail.handoff_reason === 'brand_policy' ? 'Brand requires staff review'
         : detail.call_phase === 'missed' ? 'Customer missed the call'
         : detail.call_phase === 'declined' ? 'Customer declined the call'
         : detail.call_phase ? 'Call ended without a resolution'
         : detail.handoff_reason === 'no_reply' ? 'No reply after the reminder' : 'Delivery update failed'}</strong>}
-    <p className="dispatch-help">{detail.state === 'call_due' ? 'Customer replied but the delivery is unresolved. Open the chat to call.'
+    <p className="dispatch-help">{detail.address_review ? 'Check routing eligibility before approving. Take over to clarify the request.'
+      : detail.state === 'call_due' ? 'Customer replied but the delivery is unresolved. Open the chat to call.'
       : detail.state === 'reminded' ? 'No reply after the reminder. Open the chat to call.'
       : detail.state === 'calling' ? 'A browser call is in progress.'
       : detail.state === 'staff' ? 'You control this conversation. Automated replies are paused.'
@@ -270,6 +277,7 @@ function CaseDetail({ detail, close, busy, onAction, openCall }: {
       : detail.state === 'open' ? 'Taking over pauses automated replies and reminders.' : 'This conversation is read only.'}</p>
       </div>
       {['call_due', 'reminded'].includes(detail.state) && <button onClick={openCall}>Open call</button>}
+      {detail.address_review && <button disabled={busy} onClick={() => void onAction('approve-address', {cursor: detail.address_review?.cursor})}>Approve address</button>}
       {canTakeOver && <button disabled={busy} onClick={() => void onAction('takeover')}>Take over</button>}
     </div>
     {detail.state === 'staff' && <form className="reply" onSubmit={async event => {
@@ -417,7 +425,9 @@ function SignInScreen({ signedIn, busy, error, onLogin }: {
 
 function Ops() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null)
-  const [view, setView] = useState<'overview' | 'queue' | 'scenarios' | 'costs' | 'audit' | 'brands'>('overview')
+  const [view, setView] = useState<OpsView>('overview')
+  const tourSeen = 'ops-tour-seen-v1'
+  const [tourIndex, setTourIndex] = useState<number | null>(null)
   const [source, setSource] = useState<Source>('sandbox')
   const [auditCase, setAuditCase] = useState<number | null>(null)
   function showAudit(id: number | null) {
@@ -548,10 +558,31 @@ function Ops() {
     setError(''); setDetail(null); setSelected(filter.ndrId || null); setView('queue')
   }
 
+  useEffect(() => {
+    if (!signedIn) return
+    try {
+      if (!sessionStorage.getItem(tourSeen)) setTourIndex(0)
+      sessionStorage.setItem(tourSeen, '1')
+    } catch {
+      // Explicit sign-in and replay still work when browser storage is blocked.
+    }
+  }, [signedIn])
+
+  function tourStep(index: number) {
+    const step = tourSteps[index]
+    setTourIndex(step ? index : null)
+    setError('')
+    close()
+    if (step?.view === 'queue') openQueue()
+    else if (step?.view === 'audit') showAudit(null)
+    else if (step?.view === 'costs') showCosts()
+    else setView(step?.view ?? 'overview')
+  }
+
   if (signedIn !== true) return <SignInScreen signedIn={signedIn} busy={busy} error={error}
     onLogin={async (username, password) => {
       if (await action('/login', { username, password })) {
-        setView('overview'); setSignedIn(true)
+        setSource('sandbox'); tourStep(0); setSignedIn(true)
       }
     }} />
 
@@ -574,24 +605,30 @@ function Ops() {
       </nav>
       <div className="profile">
         <span className="profile-mark" aria-hidden="true">A</span>
-        <div><strong>Admin</strong><small>Delivery operations</small></div>
-        <button className="quiet" type="button" disabled={busy} onClick={async () => {
+        <div><strong>Admin</strong><small>Operations</small></div>
+        <button className="quiet" type="button" aria-label="Sign out" title="Sign out" disabled={busy} onClick={async () => {
           if (await action('/logout')) { setSignedIn(false); setCosts(null); setOverview(null); setQueueResult(null); close() }
-        }}>Sign out</button>
+        }}>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5"/>
+          </svg>
+        </button>
       </div>
     </aside>
     <main className={`board ${view === 'overview' ? 'overview-board' : view === 'costs' ? 'cost-board' : ''}`}>
       <header className="board-heading">
         <div><h1>{view === 'brands' ? 'Brand rules' : view === 'audit' ? 'Case audit' : view === 'costs' ? 'Costs & usage' : view === 'overview' ? 'Operations overview' : view === 'scenarios' ? 'Demo scenarios' : 'Case queue'}</h1></div>
         <div className="board-actions">
-          {view === 'brands' ? null : view === 'audit' ? <span className="audit-live">Live sandbox</span> : view === 'costs' ? <span className="badge verifying">Live sandbox · All time</span> : view === 'scenarios' ? <span className="badge verifying">Live sandbox</span> : <select aria-label="Case data source" value={source} onChange={event => {
+          {(view === 'queue' || (view === 'overview' && source === 'pilot')) && <select aria-label="Case data source" value={source} onChange={event => {
             setSource(event.target.value as Source); setOverview(null); setQueueResult(null)
             setReason(''); setState(''); setSearch(''); setPage(1); setError(''); close()
           }}>
             <option value="sandbox">Live sandbox</option><option value="pilot">Pilot dataset</option>
           </select>}
           {view === 'overview' && overview?.ai_usage && <FinanceWarning usage={overview.ai_usage}/>}
-          {view === 'overview' && <button type="button" onClick={() => openQueue()}>Open case queue <span aria-hidden="true">↗</span></button>}
+          {view === 'overview' && <button type="button" className="replay-tour" onClick={() => tourStep(0)}>
+            <span aria-hidden="true">▷</span> Take tour
+          </button>}
         </div>
       </header>
       {error && !(view === 'queue' && selected !== null) && <p role="alert" className="error">{error}</p>}
@@ -650,7 +687,7 @@ function Ops() {
               : <CaseDetail key={detail.ndr_id} detail={detail} close={close} busy={busy}
                   openCall={() => { setCallCase(detail); close(); setView('scenarios') }}
                   onAction={(name, body) => caseAction('/cases/' + detail.id + '/' + name, body,
-                    name === 'takeover' ? 'Assistant paused. You can now reply.' : 'Staff reply sent.')} />)
+                    name === 'approve-address' ? 'Approval recorded. Check the case status for verification.' : name === 'takeover' ? 'Assistant paused. You can now reply.' : 'Staff reply sent.')} />)
               : <div className="detail-placeholder"><h2>{error ? 'Case unavailable' : 'Opening case…'}</h2>
                 <button className="quiet" onClick={close}>Back to queue</button></div>}
           </CaseDrawer>}
@@ -662,6 +699,7 @@ function Ops() {
       <OpsScenarios onAudit={showAudit} api={api} active={view === 'scenarios' && !callCase} />
       <footer className="workspace-copyright">© 2026 Dellivery</footer>
     </main>
+    {tourIndex !== null && <OpsTour index={tourIndex} move={tourStep} dismiss={() => setTourIndex(null)} />}
   </div>
 }
 

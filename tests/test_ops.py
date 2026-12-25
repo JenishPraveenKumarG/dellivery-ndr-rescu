@@ -43,6 +43,44 @@ class OpsTest(unittest.TestCase):
         self.assertIsNone(summarize(rows[-2:])["rescued_percent"])
         self.assertIsNone(summarize([])["median_resolution_seconds"])
 
+    def test_reroute_needs_explicit_staff_approval(self):
+        original = {"line1": "Flat 12, Example Road", "city": "Bengaluru", "pincode": "560038"}
+        event = {"ndr_id": "N1", "awb": "A1", "reason_code": "ADDRESS_ISSUE", "address": original}
+        shipment = dict(event, status="NDR")
+        settings = {"ENABLE_OPS_API": "1", "OPS_ADMIN_PASSWORD": "password", "TMS_API_KEY": "key",
+                    "TMS_BASE_URL": "https://invalid.example", "ENABLE_LLM_DIALOGUE": "0"}
+
+        def update(awb, body, key):
+            shipment["address"] = json.loads(body)
+            return shipment
+
+        with TemporaryDirectory() as directory, patch.object(TmsClient, "iter_ndrs", return_value=iter([event])), patch.object(
+            TmsClient, "shipment", side_effect=lambda awb: shipment.copy()
+        ), patch.object(TmsClient, "pincode_serviceable", return_value=True), patch.object(
+            TmsClient, "update_address", side_effect=update
+        ) as write:
+            client = TestClient(create_app(settings, db_path=Path(directory) / "ops.sqlite3"))
+            client.post("/api/ops/login", json={"username": "admin", "password": "password"}).raise_for_status()
+            chat = client.post("/api/ops/scenarios", json={"reason": "ADDRESS_ISSUE"}).json()
+            path = f"/api/ops/scenarios/{chat['conversation_id']}/messages"
+            case = f"/api/ops/cases/{chat['case_id']}"
+            client.post(path, json={"text": "Flat 12, Another Road; Landmark: Park; City: Bengaluru; Pincode: 560038"}).raise_for_status()
+            answer = client.post(path, json={"text": "yes"})
+            self.assertIn("review", answer.json()["messages"][0]["text"])
+            detail = client.get(case).json()
+            self.assertEqual(detail["state"], "needs_staff")
+            review = detail["address_review"]
+            self.assertEqual(review["original"]["line1"], original["line1"])
+            self.assertEqual(review["proposed"]["line1"], "Flat 12, Another Road")
+            approve = case + "/approve-address"
+            self.assertEqual(client.post(approve, json={"cursor": 0}).status_code, 409)
+            write.assert_not_called()
+            body = {"cursor": review["cursor"]}
+            self.assertEqual(client.post(approve, json=body).json(), {"state": "verified"})
+            self.assertEqual(client.get(case).json()["state"], "resolved")
+            self.assertEqual(client.post(approve, json=body).status_code, 409)
+            write.assert_called_once()
+
     def test_admin_scenarios_use_fresh_shipments_and_the_shared_agent(self):
         reasons = {
             "CUSTOMER_NOT_REACHABLE": "we missed you",

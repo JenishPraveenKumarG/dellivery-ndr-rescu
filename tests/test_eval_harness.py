@@ -14,7 +14,10 @@ class ReplayTest(unittest.TestCase):
         wrong = dict(schedule, conversation_id="NEGATIVE", gold=dict(schedule["gold"], slot="invalid"))
         result = evaluate([*examples.values(), wrong])
         self.assertEqual(result["overall"]["all"]["total"], 10)
-        self.assertEqual(result["failures"], ["NEGATIVE"])
+        address_id = examples["address_update"]["conversation_id"]
+        self.assertEqual(result["address_reviews"], [address_id])
+        self.assertCountEqual(result["failures"], [address_id, "NEGATIVE"])
+        self.assertEqual(result["action"]["address_update"]["passed"], 0)
         self.assertEqual(result["action"]["reattempt"]["accuracy"], 50)
 
     def test_resume_preserves_wrong_outcome_and_retries_only_incomplete(self):

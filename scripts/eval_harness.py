@@ -135,6 +135,17 @@ def replay(agent, db, row):
         if not row["customer_turns"]:
             check_reminders(agent.db_path, TENANT, 0, 0, chat_only=True)
             check_reminders(agent.db_path, TENANT, 0, 0, chat_only=True)
+        # The pilot supplies no original street or pincode. A safe handoff is
+        # still a miss against the original gold requirement of a verified write.
+        if row["gold"]["action"] == "address_update" and not sandbox.writes:
+            review = db.execute(
+                "SELECT request_body FROM booking_jobs WHERE conversation_id=? AND last_error=? AND state='failed'",
+                (cid, address.REVIEW),
+            ).fetchone()
+            if review and (not sandbox.blocked or sandbox.rejected):
+                draft = json.loads(review[0])
+                if all(draft.get(k) == row["gold"][k] for k in ("line1", "landmark", "pincode")):
+                    return address.REVIEW
         return score(db, cid, sandbox, row["gold"], replies)
 
 
@@ -192,6 +203,9 @@ def evaluate(rows, model=None, *, checkpoint=None):
                 temp.write_text(json.dumps({"results": results}))
                 temp.replace(checkpoint)
         action = row["gold"]["action"]
+        if passed == address.REVIEW:
+            report.setdefault("address_reviews", []).append(cid)
+            passed = False
         if not passed:
             report["failures"].append(row["conversation_id"])
         for group, label in (("overall", "all"), ("reason_code", row["reason_code"]),
@@ -221,7 +235,7 @@ def main():
     if model:
         clients = getattr(model, "clients", (model,))
         config = [(client.provider, client.model) for client in clients]
-        fingerprint = hashlib.sha256(DATA.read_bytes() + str(config).encode()).hexdigest()[:16]
+        fingerprint = hashlib.sha256(DATA.read_bytes() + b"address-review-v1" + str(config).encode()).hexdigest()[:16]
         checkpoint = OUTPUT_DIR / f"eval-{fingerprint}.json"
         if args.fresh:
             checkpoint.unlink(missing_ok=True)
@@ -242,6 +256,8 @@ def main():
     for group in ("overall", "reason_code", "language", "action"):
         for label, counts in report.get(group, {}).items():
             print(f"{group:12} {label:27} {counts['passed']:3}/{counts['total']:<3} {counts['accuracy']:6.2f}%")
+    if report.get("address_reviews"):
+        print("Correct address drafts awaiting staff approval (counted as failures):", len(report["address_reviews"]))
     if args.failures:
         print("Incomplete IDs:", *report["incomplete"])
         print("Failed IDs:", *report["failures"])

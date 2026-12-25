@@ -54,6 +54,22 @@ def fail_booking(database, conversation_id, reason):
     return "failed"
 
 
+def request_address_review(database, conversation_id, original):
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        changed = database.execute(
+            "UPDATE booking_jobs SET state='failed', last_error=? WHERE conversation_id=? AND state='pending'",
+            (address.REVIEW, conversation_id),
+        )
+        if changed.rowcount:
+            save_message(database, conversation_id, "ops_handoff", address.REVIEW)
+            save_message(database, conversation_id, "address_original", json.dumps(original, sort_keys=True))
+            record(database, conversation_id, "ops_handoff", "Address change requires staff approval")
+            language = languages.selected(database, conversation_id) or "en"
+            append_history(database, conversation_id, "assistant", languages.ADDRESS_REVIEW[language])
+    return "failed"
+
+
 def process_booking(database, client, conversation_id, *, shipment=None):
     tenant = client.tenant
     job = database.execute(
@@ -103,6 +119,13 @@ def process_booking(database, client, conversation_id, *, shipment=None):
                 return fail_booking(database, conversation_id, "Shipment is no longer eligible for a return")
             if read_message(database, conversation_id, "customer_stop"):
                 return fail_booking(database, conversation_id, "Customer requested STOP")
+            if address_update:
+                original = shipment.get("address") or {}
+                approved = read_message(database, conversation_id, "address_approved")
+                if approved and approved != json.dumps(original, sort_keys=True):
+                    return fail_booking(database, conversation_id, "Shipment address changed after staff review")
+                if not approved and not address.same_destination(original, booking):
+                    return request_address_review(database, conversation_id, original)
             write(awb, body, key)
             shipment = client.shipment(awb)
     except TmsError as error:

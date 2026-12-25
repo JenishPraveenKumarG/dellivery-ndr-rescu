@@ -9,18 +9,27 @@ from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
 
-from app.agent.address import needs_street
+from app.agent.address import needs_street, same_destination
 from app.main import create_app
 
 
 class AddressConversationTest(unittest.TestCase):
+    def test_address_routing_requires_a_known_destination(self):
+        original = {"line1": "Flat 1, Main Street", "city": "Chennai", "pincode": "600001"}
+        correction = dict(original, line1="Flat 2, Main Street", landmark="Park")
+        self.assertTrue(same_destination(original, correction))
+        self.assertFalse(same_destination({}, correction))
+        for change in ({"city": "Chennai North"}, {"pincode": "600002"}, {"line1": "Flat 2, Other Street"},
+                       {"line1": "2 Main Street"}):
+            self.assertFalse(same_destination(original, dict(correction, **change)))
+
     def test_house_number_prefixes_still_need_a_street(self):
         for line in ("no 89", "No. 89", "House No 89", "#89", "flat 302"):
             self.assertTrue(needs_street(line), line)
         self.assertFalse(needs_street("No 89, Example Road"))
 
     def test_rejected_pincode_keeps_address_and_confirmation_writes_once(self):
-        shipment = {"awb": "ADDRESS-AWB", "status": "NDR", "address": {"city": "Bengaluru"}}
+        shipment = {"awb": "ADDRESS-AWB", "status": "NDR", "address": {"city": "Bengaluru", "line1": "Flat 301, Example Road", "pincode": "560038"}}
         calls = Counter()
         writes = []
 

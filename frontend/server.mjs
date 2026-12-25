@@ -15,7 +15,7 @@ const assets = new Map([
 const chatRoute = /^\/api\/customer\/conversations(?:\/[a-f0-9]{32}\/messages)?$/
 const chatUpdates = /^\/api\/customer\/conversations\/[a-f0-9]{32}\/updates$/
 const opsRead = /^\/api\/ops\/(?:brands|overview|audit(?:\/\d+)?|costs|shipment|cases(?:\/\d+)?|scenarios\/[a-f0-9]{32}\/updates)$/
-const opsWrite = /^\/api\/ops\/(?:brands|login|logout|shipment\/start|costs\/rates|sync|cases\/\d+\/(?:takeover|messages|check-delivery)|scenarios(?:\/[a-f0-9]{32}\/(?:messages|call))?)$/
+const opsWrite = /^\/api\/ops\/(?:brands|login|logout|shipment\/start|costs\/rates|sync|cases\/\d+\/(?:takeover|messages|check-delivery|approve-address)|scenarios(?:\/[a-f0-9]{32}\/(?:messages|call))?)$/
 const maxBodyBytes = 4096
 
 function json(response, status, detail) {

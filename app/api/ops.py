@@ -18,7 +18,8 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
-from app.agent import brand_config, languages, states
+from app.agent import address, brand_config, languages, states
+from app.worker.recovery import process_booking
 from app.api.customer import CustomerReply, chat_reply, chat_view
 from app.db import ai_usage, repo
 from app.worker.reminders import handoff
@@ -699,6 +700,20 @@ def with_conversation(database, case):
     with database:
         database.execute("BEGIN IMMEDIATE")
         repo.seed_history(database, case_id)
+    if case["handoff_reason"] == address.REVIEW and case["state"] in ("needs_staff", "staff"):
+        draft = database.execute(
+            "SELECT request_body FROM booking_jobs WHERE conversation_id=? AND state='failed' AND last_error=?",
+            (case_id, address.REVIEW),
+        ).fetchone()
+        if draft:
+            original = json.loads(repo.read_message(database, case_id, "address_original"))
+            case["address_review"] = {
+                "original": {field: original.get(field) for field in address.FIELDS},
+                "proposed": json.loads(draft[0]),
+                "cursor": database.execute(
+                    "SELECT max(id) FROM conversation_history WHERE conversation_id=?", (case_id,)
+                ).fetchone()[0],
+            }
     case["messages"] = [dict(row) for row in database.execute(
         """SELECT actor, text, created_at FROM conversation_history
            WHERE conversation_id = ? ORDER BY id""", (case_id,),
@@ -708,6 +723,40 @@ def with_conversation(database, case):
            ORDER BY rowid""", (case_id,),
     )]
     return case
+
+
+class AddressApproval(BaseModel):
+    cursor: int
+
+
+@router.post("/cases/{case_id}/approve-address")
+def approve_address(case_id: int, body: AddressApproval, request: Request):
+    config = request.app.state
+    with staff_database(request) as (database, tenant):
+        with database:
+            database.execute("BEGIN IMMEDIATE")
+            case = load_case(database, tenant, case_id)
+            if case["state"] not in ("needs_staff", "staff") or case["handoff_reason"] != address.REVIEW:
+                raise HTTPException(409, "This address is no longer awaiting approval.")
+            latest = database.execute(
+                "SELECT max(id) FROM conversation_history WHERE conversation_id=?", (case_id,)
+            ).fetchone()[0]
+            if body.cursor != latest:
+                raise HTTPException(409, "New messages arrived. Review the latest conversation first.")
+            changed = database.execute(
+                "UPDATE booking_jobs SET state='pending', last_error=NULL, retry_at=0 "
+                "WHERE conversation_id=? AND state='failed' AND last_error=?", (case_id, address.REVIEW)
+            )
+            if not changed.rowcount:
+                raise HTTPException(409, "No confirmed address pending review.")
+            repo.save_message(database, case_id, "address_approved", repo.read_message(database, case_id, "address_original"))
+            database.execute(
+                "DELETE FROM chat_messages WHERE conversation_id=? AND kind IN ('ops_takeover','ops_handoff')",
+                (case_id,),
+            )
+            repo.record(database, case_id, "address_approved", "Staff approved the customer-confirmed address")
+        client = TmsClient(config.agent.base_url, config.ops_tms_key, config.agent.db_path)
+        return {"state": process_booking(database, client, case_id)}
 
 
 @router.post("/cases/{case_id}/takeover")

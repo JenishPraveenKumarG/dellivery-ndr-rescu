@@ -280,6 +280,8 @@ class Orchestrator:
                 return []
 
             replies = self.automated_reply(database, internal_id, reason, payload, key, text, turn, usage)
+            if repo.read_message(database, internal_id, "ops_handoff") == address.REVIEW:
+                return replies
             verified = repo.read_message(database, internal_id, "confirmation")
             rendered = replies
             if turn and state != states.VERIFIED:
@@ -523,6 +525,8 @@ class Orchestrator:
             if state == states.VERIFIED:
                 return repo.read_message(database, conversation, "confirmation")
             if state == states.FAILED:
+                if repo.read_message(database, conversation, "ops_handoff") == address.REVIEW:
+                    return languages.ADDRESS_REVIEW[languages.selected(database, conversation) or "en"]
                 raise ConversationError(409, f"{action} needs staff review.")
             next_retry = database.execute(
                 "SELECT retry_at FROM booking_jobs WHERE conversation_id = ?", (conversation,)

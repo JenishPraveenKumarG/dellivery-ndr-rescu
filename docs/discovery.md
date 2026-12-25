@@ -13,7 +13,7 @@ Poll the TMS for open failures and start a WhatsApp-style web chat based on the 
 | Failure reason | Next action |
 | --- | --- |
 | Customer unreachable or asked for later delivery | Confirm a date and a morning, afternoon, or evening slot. Allow today through three days ahead in India time, excluding Sundays. |
-| Address issue | Collect the corrected address and landmark, check pincode serviceability, then confirm and save. |
+| Address issue | Check pincode serviceability and confirm the address and landmark. Route destination changes or missing originals to staff for approval. |
 | COD not ready | Offer prepaid. After consent, update the TMS and share its payment link. Track payment completion separately. |
 | Customer refused or says they did not order | Offer to keep the parcel or return it. Record the return only after explicit confirmation. |
 
