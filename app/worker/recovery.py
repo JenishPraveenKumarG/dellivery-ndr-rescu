@@ -1,0 +1,195 @@
+"""Verify and recover confirmed sandbox bookings."""
+
+import argparse
+import json
+import sys
+import time
+from contextlib import closing
+from http.client import HTTPException
+
+from app.agent import address, prepaid, returns
+from app.agent.parser import slot_message
+from app.config import read_settings
+from app.db.repo import append_history, booking_time_preference, read_message, record, save_message, seed_history
+from app.db.schema import open_database
+from app.tms.client import TmsClient, TmsError
+
+
+def booking_matches(shipment, booking):
+    if not isinstance(shipment, dict):
+        return False
+    attempt = shipment.get("next_attempt")
+    return (
+        shipment.get("status") == "REATTEMPT_SCHEDULED"
+        and isinstance(attempt, dict)
+        and attempt.get("date") == booking["date"]
+        and attempt.get("slot") == booking["slot"]
+    )
+
+
+def defer_booking(database, conversation_id, retry_count, reason, retry_after=None):
+    delay = min(300, 2 ** min(retry_count + 1, 9))
+    delay = max(delay, retry_after or 0)
+    with database:
+        database.execute(
+            """
+            UPDATE booking_jobs
+            SET retry_count = retry_count + 1, retry_at = ?, last_error = ?
+            WHERE conversation_id = ? AND state = 'pending'
+            """,
+            (time.time() + delay, reason, conversation_id),
+        )
+    return "pending"
+
+
+def fail_booking(database, conversation_id, reason):
+    with database:
+        database.execute(
+            """
+            UPDATE booking_jobs SET state = 'failed', last_error = ?
+            WHERE conversation_id = ? AND state = 'pending'
+            """,
+            (reason, conversation_id),
+        )
+    return "failed"
+
+
+def process_booking(database, client, conversation_id, *, shipment=None):
+    tenant = client.tenant
+    job = database.execute(
+        """
+        SELECT j.request_body, j.idempotency_key, j.state, j.retry_count, j.retry_at, n.awb, j.last_error
+        FROM booking_jobs AS j
+        JOIN conversations AS c ON c.id = j.conversation_id
+        JOIN ndrs AS n ON n.tenant_hash = c.tenant_hash AND n.ndr_id = c.ndr_id
+        WHERE j.conversation_id = ? AND c.tenant_hash = ?
+        """,
+        (conversation_id, tenant),
+    ).fetchone()
+    if job is None:
+        raise ValueError("Booking job not found for the configured tenant.")
+    body, key, state, retry_count, retry_at, awb, last_error = job
+    # Older versions rejected PREPAID_PENDING after a successful TMS write.
+    # Recheck those jobs by reading the shipment only.
+    recheck = state == "failed" and last_error == prepaid.INELIGIBLE
+    if not recheck and (state != "pending" or retry_at > time.time()):
+        return state
+    if read_message(database, conversation_id, "customer_stop"):
+        return fail_booking(database, conversation_id, "Customer requested STOP")
+
+    booking = json.loads(body)
+    address_update = "line1" in booking
+    payment_update = "mode" in booking
+    return_update = "reason" in booking
+    if payment_update:
+        matches, write = prepaid.matches, client.update_payment_mode
+    elif return_update:
+        matches, write = returns.matches, client.return_to_origin
+    elif address_update:
+        matches, write = address.matches, client.update_address
+    else:
+        matches, write = booking_matches, client.book
+    try:
+        if shipment is None:
+            shipment = client.shipment(awb)
+        if shipment.get("opted_out"):
+            return fail_booking(database, conversation_id, "Customer opted out")
+        if not matches(shipment, booking):
+            if recheck:
+                return "failed"
+            if payment_update and not prepaid.can_switch(shipment):
+                return fail_booking(database, conversation_id, prepaid.INELIGIBLE)
+            if return_update and shipment.get("status") != "NDR":
+                return fail_booking(database, conversation_id, "Shipment is no longer eligible for a return")
+            if read_message(database, conversation_id, "customer_stop"):
+                return fail_booking(database, conversation_id, "Customer requested STOP")
+            write(awb, body, key)
+            shipment = client.shipment(awb)
+    except TmsError as error:
+        if recheck:
+            return "failed"
+        if error.status in (408, 429) or error.status >= 500:
+            return defer_booking(database, conversation_id, retry_count, str(error), error.retry_after)
+        return fail_booking(database, conversation_id, str(error))
+    except (HTTPException, OSError, ValueError):
+        if recheck:
+            return "failed"
+        return defer_booking(database, conversation_id, retry_count, "TMS response unavailable")
+
+    if not matches(shipment, booking):
+        return defer_booking(database, conversation_id, retry_count, "TMS update not verified")
+
+    with database:
+        database.execute("BEGIN IMMEDIATE")
+        if read_message(database, conversation_id, "customer_stop"):
+            return fail_booking(database, conversation_id, "Customer requested STOP")
+        updated = database.execute(
+            """
+            UPDATE booking_jobs SET state = 'verified', last_error = NULL
+            WHERE conversation_id = ?
+              AND (state = 'pending' OR (? AND state = 'failed' AND last_error = ?))
+            """,
+            (conversation_id, recheck, prepaid.INELIGIBLE),
+        )
+        if updated.rowcount:
+            if payment_update:
+                record(database, conversation_id, "payment_mode_verified", "Online payment mode verified in the TMS")
+                message = prepaid.confirmation(shipment)
+            elif return_update:
+                record(database, conversation_id, "return_verified", "Return to sender verified in the TMS")
+                language = read_message(database, conversation_id, "return_proposal")
+                message = returns.COMPLETIONS.get(language, returns.COMPLETIONS["en"])
+            elif address_update:
+                record(database, conversation_id, "address_update_verified", "Corrected address verified in the TMS")
+                message = "Your delivery address has been updated."
+            else:
+                date, slot = booking["date"], booking["slot"]
+                record(database, conversation_id, "booking_verified", f"{date} {slot}")
+                reply = read_message(database, conversation_id, "customer_reply") or ""
+                message = slot_message(date, slot, reply, booked=True, preference=booking_time_preference(booking))
+            seed_history(database, conversation_id)
+            save_message(database, conversation_id, "confirmation", message)
+            append_history(database, conversation_id, "assistant", message)
+            database.execute(
+                "UPDATE conversations SET state = 'closed' WHERE id = ?", (conversation_id,)
+            )
+    return database.execute(
+        "SELECT state FROM booking_jobs WHERE conversation_id = ?", (conversation_id,)
+    ).fetchone()[0]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--watch", action="store_true", help="Keep checking for due jobs")
+    args = parser.parse_args()
+    settings = read_settings()
+    if not settings["TMS_API_KEY"] or not settings["TMS_BASE_URL"]:
+        print("Set TMS_BASE_URL and TMS_API_KEY in .env.local.", file=sys.stderr)
+        return 1
+    client = TmsClient(settings["TMS_BASE_URL"], settings["TMS_API_KEY"])
+    with closing(open_database()) as database:
+        while True:
+            jobs = database.execute(
+                """
+                SELECT j.conversation_id FROM booking_jobs AS j
+                JOIN conversations AS c ON c.id = j.conversation_id
+                WHERE c.tenant_hash = ? AND j.state = 'pending' AND j.retry_at <= ?
+                ORDER BY j.retry_at, j.conversation_id LIMIT 1
+                """,
+                (client.tenant, time.time()),
+            ).fetchall()
+            for (conversation_id,) in jobs:
+                state = process_booking(database, client, conversation_id)
+                print(f"Booking for conversation {conversation_id}: {state}", flush=True)
+            if not args.watch:
+                if not jobs:
+                    print("No bookings ready to process.")
+                return 0
+            time.sleep(7)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(0)
