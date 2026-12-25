@@ -3,14 +3,18 @@
 Read this first after `/compact` or in a new session. See the [hackathon brief](PROJECT.md), [required discovery note](../docs/discovery.md), [five failure reasons and data split](ndr-cases.md), and [API endpoints](endpoints.md).
 
 ## Latest checkpoint before /compact
-- **Scenario voice demo**: admin scenarios enable Call after 15 seconds of silence. Incoming browser call, Answer, tap Speak each turn, browser recognition + synthesis, same messages and confirmations, call audit events, single reminder, bounded retries. Chrome mock speech flow and 59 backend / 4 frontend tests passed before wording update. Stale frontend proxy restarted for /call. Physical mic still unverified.
-- **Current request**: improve order context in chat and reason-specific spoken introductions, humanize voice and booking questions. Skip tests this turn at user request. Preserve explicit confirmation and keep customer identifiers out of model inputs.
+
+- Pushed 1933d7d and 53f4d0f to origin/main. The latest project changes passed 66 backend tests, 4 frontend tests and the frontend build.
+- Verified both evaluator hooks locally against the hosted sandbox, including a duplicate confirmation. Public deployment and physical microphone/speaker checks remain pending.
+- Voice demo: wait 15 seconds, click Call → Answer → Speak. Follow-up calls skip reminders and resume the last assistant question. Partial replies can reach Call pending. Silent cases stay Reminded after the reminder. Missed, declined and unresolved browser calls go to Needs staff. No phone dialing.
+- Reason-specific call intros, order context in greetings, spoken dates, conversational confirmations, browser voice picker and sentence pauses implemented. Latest frontend build passed. Physical audio unverified. Review older ISO date assertions when running the full suite again.
+- Product summaries and search in Case queue and Case audit, full order details in drawers. 7 ops tests and frontend build passed. Brand rules implemented per tenant, including handoff for disabled actions.
 
 - **Finance warning** on Overview and Costs & usage when estimated_per_resolved_inr > ₹10. Partial when some calls lack costs. This is the model-only proxy per verified case, including returns. Total pilot spend per confirmed rescued delivery still requires attribution and operating costs.
 - **Hybrid NDR outreach** [setup](../README.md#optional-ndr-push-and-polling). Disabled by default. NDR_WEBHOOK_SECRET enables authenticated POST /api/webhooks/ndr plus background processing. Only the configured ops tenant is used. After baseline, newly seen open reports from polling and pushed IDs share durable SQLite jobs. The agent verifies TMS data, opt-outs, existing chats and brand rules. No external registration performed. Verify provider payload, callback authentication and public routing before a live demo. Run tests.test_outreach with simulated TMS.
 
 
-- **Deferred G1 live evaluation fix.** The offline replay passed 286/300 (95.33%). Running `.venv/bin/python -m scripts.eval_harness --live-llm --failures` hit repeated Groq HTTP 429 responses. The orchestrator raised ConversationError 503 and the replay exited before reporting live accuracy. Check provider limits and Retry-After, add bounded backoff and resumable progress, and report incomplete cases separately from incorrect outcomes. Keep simulated TMS writes isolated. Live score pending.
+- **G1 evaluation.** Offline 300/300. Live checkpoint combines 283 earlier passes and 17 successful retries after the multilingual masking fix. Separate 100-case routing run paused at 55 passes, 10 incomplete and 35 pending after provider limits. Local routing reports are in the ignored output directory. Run a fresh full live replay when quota allows.
 
 - The latest request is complete. Wait for the user's next task after compaction. The user runs the demo manually. Check current processes before restarting anything. No reset, new sandbox conversation, booking, deployment or push is pending.
 - **Scenarios** now keeps the verified chat open until **Find next case**. A Tamil booking succeeded but the automatic next-case request returned 503 after the local 30/min request window filled. The original upstream status was lost. Removed auto-fetch, added a 429 message with Retry-After for scenario lookup. The verification card and **View case audit** derive from the active verified chat only, clearing when the next case opens. The summary and admin controls stay in English. See `frontend/src/ops-scenarios.tsx`.
@@ -83,11 +87,11 @@ The last command needs a network connection and Gemini key. It sends only synthe
 
 ## Next session
 
-The public GitHub repo is `JenishPraveenKumarG/dellivery-ndr-rescu`. Review staged, unstaged and untracked work before pushing. Include the new audit, costs, guardrail and privacy modules and their tests alongside the intended landing assets. Keep credentials, local databases and backups, raw fixtures and screenshots private.
+The public GitHub repo is `JenishPraveenKumarG/dellivery-ndr-rescu`. Keep keys, databases, raw fixtures and local reports private.
 
 1. **Deploy and smoke-test the evaluator.** Railway backend and Vercel frontend are the agreed direction. A working public deployment has not been confirmed. Start FastAPI with `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT`, mount a persistent volume at `/data`, and set `NDR_DB_PATH=/data/ndr.sqlite3`. Connect the frontend API routes to Railway while keeping Admin cookies working. Enable the evaluator for judging and confirm one reschedule produces one `REATTEMPT_SCHEDULED` entry. Submit the Vercel landing URL and public GitHub URL.
 2. **Verify multilingual cases end to end.** Use the pilot dialogues and synthetic Telugu and Kannada examples to check all six languages for the main actions and edge cases. The earlier four-language Gemini smoke covered slot extraction.
-3. **Build automatic provider fallback.** Each app instance currently selects one model. Reuse the existing provider adapters and usage records to try a backup on retryable provider failures and account for each call. Try OpenRouter after Gemini ↔ Groq fallback works.
+3. **Provider fallback implemented.** LLM_PROVIDER selects the primary and LLM_FALLBACK_PROVIDER selects the backup. Groq to Gemini fallback was observed on HTTP 429. Check quotas before live runs.
 4. **Polish the ops drill-down if time allows.** Reason and status charts already open a filtered queue. Improve the path from a chart to a shipment’s conversation and timeline.
 
 For the public landing **Hackathon demo login** card, set the frontend build variables `PUBLIC_DEMO_USERNAME` and `PUBLIC_DEMO_PASSWORD` to the same dedicated sandbox-only values as the backend `OPS_ADMIN_USER` and `OPS_ADMIN_PASSWORD`. The card is omitted unless configured. These values are intentionally visible to visitors. Keep TMS and model keys server-side, and keep the standalone customer demo disabled on the public backend unless needed.
