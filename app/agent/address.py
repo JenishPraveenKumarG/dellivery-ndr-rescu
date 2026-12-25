@@ -25,7 +25,7 @@ UNIT_ONLY = re.compile(
     r"[a-z]?[0-9][a-z0-9/-]*(?:\s+[a-z])?",
     re.I,
 )
-ACKNOWLEDGEMENTS = {"yes", "yes correct", "haan sahi hai", "हाँ सही है", "ஆம் சரி"}
+ACKNOWLEDGEMENTS = {"అవును", "ಹೌದು", "yes", "yes correct", "haan sahi hai", "हाँ सही है", "ஆம் சரி"}
 
 
 def is_confirmation(text):

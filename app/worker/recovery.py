@@ -7,7 +7,7 @@ import time
 from contextlib import closing
 from http.client import HTTPException
 
-from app.agent import address, prepaid, returns
+from app.agent import address, languages, prepaid, returns
 from app.agent.parser import slot_message
 from app.config import read_settings
 from app.db.repo import append_history, booking_time_preference, read_message, record, save_message, seed_history
@@ -134,19 +134,21 @@ def process_booking(database, client, conversation_id, *, shipment=None):
         if updated.rowcount:
             if payment_update:
                 record(database, conversation_id, "payment_mode_verified", "Online payment mode verified in the TMS")
-                message = prepaid.confirmation(shipment)
+                language = languages.selected(database, conversation_id)
+                message = prepaid.confirmation(shipment, languages.PAYMENT.get(language, prepaid.PAYMENT_PENDING))
             elif return_update:
                 record(database, conversation_id, "return_verified", "Return to sender verified in the TMS")
                 language = read_message(database, conversation_id, "return_proposal")
+                language = languages.selected(database, conversation_id) or language
                 message = returns.COMPLETIONS.get(language, returns.COMPLETIONS["en"])
             elif address_update:
                 record(database, conversation_id, "address_update_verified", "Corrected address verified in the TMS")
-                message = "Your delivery address has been updated."
+                message = languages.ADDRESS_SAVED.get(languages.selected(database, conversation_id), "Your delivery address has been updated.")
             else:
                 date, slot = booking["date"], booking["slot"]
                 record(database, conversation_id, "booking_verified", f"{date} {slot}")
                 reply = read_message(database, conversation_id, "customer_reply") or ""
-                message = slot_message(date, slot, reply, booked=True, preference=booking_time_preference(booking))
+                message = slot_message(date, slot, reply, booked=True, language=languages.selected(database, conversation_id), preference=booking_time_preference(booking))
             seed_history(database, conversation_id)
             save_message(database, conversation_id, "confirmation", message)
             append_history(database, conversation_id, "assistant", message)

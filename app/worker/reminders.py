@@ -1,4 +1,4 @@
-"""Send one browser-chat reminder and hand unanswered conversations to ops."""
+"""Allow one reminder across browser chat and scenario calls, then hand silence to ops."""
 
 from contextlib import closing
 
@@ -15,13 +15,16 @@ def check_reminders(db_path, tenant, reminder_seconds, handoff_seconds):
         due = database.execute(
             """SELECT c.id, reminder.created_at FROM conversations c
                JOIN chat_messages first ON first.conversation_id = c.id AND first.kind = 'first_message'
-               LEFT JOIN chat_messages reminder ON reminder.conversation_id = c.id AND reminder.kind = 'reminder'
+               LEFT JOIN chat_messages reminder ON reminder.conversation_id = c.id AND reminder.kind IN ('reminder', 'voice_call')
                LEFT JOIN booking_jobs job ON job.conversation_id = c.id
                WHERE c.tenant_hash = ? AND c.state = 'active' AND job.conversation_id IS NULL
                  AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id = c.id
-                     AND m.kind IN ('customer_stop', 'ops_takeover', 'ops_handoff', 'customer_reply', 'return_proposal'))
+                     AND m.kind IN ('customer_stop', 'abuse_closed', 'ops_takeover', 'ops_handoff', 'customer_reply', 'return_proposal'))
                  AND NOT EXISTS (SELECT 1 FROM conversation_history h
                      WHERE h.conversation_id = c.id AND h.actor = 'customer')
+                 AND NOT (reminder.kind IS 'voice_call' AND (
+                     (reminder.text LIKE '%:ringing' AND reminder.created_at > datetime('now', '-30 seconds'))
+                     OR (reminder.text LIKE '%:answered' AND reminder.created_at > datetime('now', '-2 minutes'))))
                  AND ((reminder.created_at IS NULL AND first.created_at <= datetime('now', ?))
                       OR reminder.created_at <= datetime('now', ?))""",
             (tenant, f"-{reminder_seconds} seconds", f"-{handoff_seconds} seconds"),

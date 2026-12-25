@@ -1,6 +1,8 @@
 """Staff queue and replies for the configured Dellivery tenant."""
 
 import json
+import math
+import re
 import sqlite3
 import time
 from collections import Counter
@@ -13,12 +15,13 @@ from secrets import compare_digest, token_urlsafe
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
+from app.agent import brand_config, languages, states
 from app.api.customer import CustomerReply, chat_reply, chat_view
 from app.db import ai_usage, repo
 from app.db.schema import open_database
-from app.tms.client import TmsClient
+from app.tms.client import TmsClient, TmsError
 from app.worker.ndr_sync import queue_sync, sync_status
 
 
@@ -27,10 +30,40 @@ SESSION_COOKIE = "dellivery_ops"
 SESSION_SECONDS = 8 * 60 * 60
 PAGE_SIZE = 50
 INDIA_TIME = timezone(timedelta(hours=5, minutes=30))
+
+
+def order_summary(event):
+    """Only project catalog names and quantities into staff views."""
+    brand = languages.order_label({"brand": event.get("brand")})
+    items = event.get("items")
+    products = []
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            if not isinstance(name, str) or not name.strip() or "@" in name or "://" in name or sum(c.isdigit() for c in name) >= 7:
+                continue
+            name = " ".join(name.split())[:100]
+            quantity = item.get("qty")
+            if isinstance(quantity, int) and 1 < quantity <= 999:
+                name += f" × {quantity}"
+            products.append(name)
+    if brand and (not products or not products[0].casefold().startswith(brand.casefold())):
+        products.insert(0, brand)
+    return " · ".join(products) or None
+
+
 CASE_QUERY = """
     SELECT c.id, n.ndr_id, n.awb, n.reason_code AS reason, first.created_at AS contacted_at,
+           order_summary(n.tms_payload) AS product,
+           json_extract(n.tms_payload, '$.address.city') AS city,
+           json_extract(n.tms_payload, '$.attempt_no') AS attempt_no,
+           json_extract(n.tms_payload, '$.attempted_at') AS attempted_at,
+           handoff.created_at AS handoff_at,
            confirmed.created_at AS resolved_at, d.status AS delivery_status,
            CASE WHEN stopped.kind IS NOT NULL THEN 'stopped'
+                WHEN EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id = c.id AND m.kind = 'abuse_closed') THEN 'guardrails'
                 WHEN takeover.kind IS NOT NULL THEN 'staff'
                 WHEN handoff.kind IS NOT NULL THEN 'needs_staff'
                 WHEN job.state = 'verified' THEN 'resolved'
@@ -116,7 +149,21 @@ def staff_database(request):
         if session is None:
             raise HTTPException(401, "Sign in to open delivery operations.")
         database.row_factory = sqlite3.Row
+        database.create_function("order_summary", 1, lambda payload: order_summary(json.loads(payload)), deterministic=True)
         yield database, config.ops_tenant
+
+
+@router.get("/brands")
+def brands(request: Request):
+    with staff_database(request) as (database, tenant):
+        return brand_config.listing(database, tenant, request.app.state.agent.brand_defaults)
+
+
+@router.post("/brands")
+def update_brand(body: brand_config.Update, request: Request):
+    with staff_database(request) as (database, tenant), database:
+        brand_config.save(database, tenant, body)
+        return dict(body.model_dump(), customized=True)
 
 
 class ScenarioRequest(BaseModel):
@@ -127,20 +174,91 @@ class ScenarioRequest(BaseModel):
 
 @router.post("/scenarios")
 def start_scenario(body: ScenarioRequest, request: Request):
-    with staff_database(request) as (_, tenant):
+    with staff_database(request) as (database, tenant):
         config = request.app.state
-        token, _ = config.agent.start_fresh_conversation(config.ops_tms_key, body.reason)
-        return chat_view(config.agent.db_path, token, tenant)
+        try:
+            token, _ = config.agent.start_fresh_conversation(config.ops_tms_key, body.reason)
+        except TmsError as error:
+            if error.status == 429:
+                wait = max(1, math.ceil(error.retry_after))
+                raise HTTPException(
+                    429, f"Delivery system rate limit reached while finding a case. Try again in {wait} seconds.",
+                    headers={"Retry-After": str(wait)},
+                ) from None
+            raise
+        chat = chat_view(config.agent.db_path, token, tenant, defaults=config.agent.brand_defaults)
+        event = json.loads(repo.lookup_conversation(database, token)[3])
+        chat["order_brand"] = languages.order_label({"brand": event.get("brand")})
+        chat["case_id"] = database.execute(
+            "SELECT conversation_id FROM conversation_tokens WHERE token = ?", (token,)
+        ).fetchone()[0]
+        return chat
+
+
+class VoiceEvent(BaseModel):
+    call_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    event: Literal["ringing", "answered", "declined", "missed", "ended"]
+
+
+VOICE_DETAIL = {
+    "ringing": "One in-browser voice reminder started",
+    "answered": "Customer accepted the browser call",
+    "declined": "Customer declined the browser call",
+    "missed": "No answer to the browser call",
+    "ended": "Browser call ended",
+}
+
+
+@router.post("/scenarios/{token}/call")
+def scenario_call(token: str, body: VoiceEvent, request: Request):
+    with staff_database(request) as (database, tenant), database:
+        database.execute("BEGIN IMMEDIATE")
+        row = repo.lookup_conversation(database, token)
+        if not row or row[1] != tenant:
+            raise HTTPException(404, "Conversation not found.")
+        cid, _, reason, _ = row
+        existing = repo.read_message(database, cid, "voice_call")
+        if existing:
+            call_id, phase = existing.split(":")
+            if call_id != body.call_id:
+                raise HTTPException(409, "This case already had a call.")
+            if phase == body.event:
+                return {"event": phase}
+            allowed = {"ringing": ("answered", "missed", "declined"), "answered": ("ended",)}
+            if body.event not in allowed.get(phase, ()):
+                raise HTTPException(409, "The call has already moved on.")
+        elif body.event != "ringing" or repo.read_message(database, cid, "reminder"):
+            raise HTTPException(409, "This reminder is unavailable.")
+
+        if body.event in ("ringing", "answered"):
+            if repo.automation_paused(database, cid) or states.current_state(database, cid, reason) not in (
+                states.AWAITING_REPLY, states.AWAITING_CONFIRMATION,
+            ):
+                raise HTTPException(409, "This case is no longer waiting for a reply.")
+            repo.seed_history(database, cid)
+            last = database.execute(
+                """SELECT actor, created_at <= datetime('now', '-15 seconds') FROM conversation_history
+                   WHERE conversation_id=? ORDER BY id DESC LIMIT 1""", (cid,),
+            ).fetchone()
+            if not last or last[0] != "assistant" or not last[1]:
+                raise HTTPException(409, "Wait for 15 seconds without a customer reply.")
+        database.execute(
+            """INSERT INTO chat_messages (conversation_id, kind, text) VALUES (?, 'voice_call', ?)
+               ON CONFLICT(conversation_id, kind) DO UPDATE SET text=excluded.text""",
+            (cid, body.call_id + ":" + body.event),
+        )
+        repo.record(database, cid, "voice_" + body.event, VOICE_DETAIL[body.event])
+        return {"event": body.event}
 
 
 @router.post("/scenarios/{token}/messages")
 def scenario_message(token: str, body: CustomerReply, request: Request):
     with staff_database(request) as (_, tenant):
         config = request.app.state
-        chat_view(config.agent.db_path, token, tenant)
+        chat_view(config.agent.db_path, token, tenant, defaults=config.agent.brand_defaults)
         config.agent.keys[tenant] = config.ops_tms_key
-        replies = config.agent.handle_message(token, body.text)
-        return chat_reply(chat_view(config.agent.db_path, token, tenant), replies)
+        replies = config.agent.handle_message(token, body.text, language=body.language)
+        return chat_reply(chat_view(config.agent.db_path, token, tenant, defaults=config.agent.brand_defaults), replies, body)
 
 
 @router.get("/scenarios/{token}/updates")
@@ -163,6 +281,7 @@ def shipment_summary(event):
         "city": address.get("city") if isinstance(address, dict) else None,
         "payment_mode": event.get("payment_mode"),
         "attempt_no": event.get("attempt_no"),
+        "attempted_at": event.get("attempted_at"),
     }
 
 
@@ -192,7 +311,7 @@ def pilot_cases():
             result[event["ndr_id"]] = {
                 "id": None, "ndr_id": event["ndr_id"], "awb": event["awb"], "reason": event["reason_code"],
                 "state": "sample", "contacted_at": None, "resolved_at": None, "delivery_status": None,
-                "resolution_seconds": None, "shipment": shipment_summary(event),
+                "resolution_seconds": None, "shipment": shipment_summary(event), "product": order_summary(event),
                 "attempt_day": attempt_day(event.get("attempted_at")),
             }
     return result
@@ -201,7 +320,10 @@ def pilot_cases():
 def case_rows(database, tenant, source):
     if source == "pilot":
         return list(pilot_cases().values())
-    order = " ORDER BY CASE WHEN state = 'needs_staff' THEN 0 ELSE 1 END, id DESC, ndr_id"
+    order = """ ORDER BY CASE state WHEN 'needs_staff' THEN 0 WHEN 'staff' THEN 1
+                                  WHEN 'verifying' THEN 2 ELSE 3 END,
+                      CASE WHEN state = 'needs_staff' THEN COALESCE(handoff_at, contacted_at) END,
+                      id DESC, ndr_id"""
     return [dict(row) for row in database.execute(f"SELECT * FROM ({CASE_QUERY})" + order, (tenant,))]
 
 
@@ -217,6 +339,7 @@ def summarize(rows):
         "resolved": len(resolved),
         "rescued_percent": round(100 * rescued / len(checked)) if checked else None,
         "delivery_checks": len(checked),
+        "delivered": rescued,
         "average_resolution_seconds": round(sum(times) / len(times)) if times else None,
     }
 
@@ -236,6 +359,60 @@ def recent_attempt_volume(database, tenant, source, rows):
     first = max(date.fromisoformat(min(counts)), latest - timedelta(days=6))
     recent_days = ((first + timedelta(days=offset)).isoformat() for offset in range((latest - first).days + 1))
     return [{"day": day, "count": counts[day]} for day in recent_days]
+
+
+def active_model(request):
+    model = request.app.state.agent.slot_model
+    if model and hasattr(model, "provider") and hasattr(model, "model"):
+        return f"{model.provider}:{model.model}"
+    return None
+
+
+class ModelRates(BaseModel):
+    provider: str
+    model: str
+    exchange: str
+    incoming: str
+    outgoing: str
+    cached: str = ""
+
+
+@router.post("/costs/rates")
+def save_rates(body: ModelRates, request: Request):
+    exchange = ai_usage.nonnegative_rate(body.exchange)
+    values = [ai_usage.nonnegative_rate(value) for value in (body.incoming, body.outgoing, body.cached)]
+    if not exchange or None in values[:2] or (body.cached and values[2] is None):
+        raise HTTPException(422, "Enter a positive exchange rate and nonnegative token prices.")
+    name = f"{body.provider}:{body.model}"
+    with staff_database(request) as (database, tenant), database:
+        database.execute("BEGIN IMMEDIATE")
+        defaults = request.app.state.llm_pricing
+        known = database.execute(
+            """SELECT 1 FROM llm_usage_events e JOIN conversations c ON e.conversation_id = c.id
+               WHERE c.tenant_hash = ? AND e.provider = ? AND e.model = ? LIMIT 1""",
+            (tenant, body.provider, body.model),
+        ).fetchone()
+        if not known and name not in defaults[1] and name != active_model(request):
+            raise HTTPException(422, "Choose a configured or previously used model.")
+        row = database.execute("SELECT model_rates FROM ops_rates WHERE tenant_hash = ?", (tenant,)).fetchone()
+        rates = json.loads(row[0]) if row else {}
+        rates[name] = [str(rate) if rate is not None else None for rate in values]
+        database.execute("""
+            INSERT INTO ops_rates (tenant_hash, exchange_rate, model_rates) VALUES (?, ?, ?)
+            ON CONFLICT(tenant_hash) DO UPDATE SET exchange_rate = excluded.exchange_rate,
+                model_rates = excluded.model_rates, updated_at = CURRENT_TIMESTAMP
+        """, (tenant, str(exchange), json.dumps(rates)))
+    return {"saved": True}
+
+
+@router.get("/costs")
+def costs(request: Request, conversation: int | None = None, page: int = 1):
+    with staff_database(request) as (database, tenant), database:
+        database.execute("BEGIN")
+        report = ai_usage.summarize(database, tenant, request.app.state.llm_pricing,
+                                    details=True, conversation=conversation, page=max(1, page))
+        report["pricing"]["active"] = active_model(request)
+        return report
 
 
 @router.get("/overview")
@@ -268,30 +445,75 @@ def start_sync(request: Request):
         return queue_sync(database, tenant)
 
 
+def queue_item(row):
+    item = {key: value for key, value in row.items() if key not in {"shipment", "attempt_day"}}
+    if "shipment" in row:
+        for key in ("city", "attempt_no", "attempted_at"):
+            item[key] = row["shipment"].get(key)
+    return item
+
+
 @router.get("/cases")
 def cases(
     request: Request, source: Literal["sandbox", "pilot"] = "sandbox",
-    page: int = Query(default=1, ge=1), state: str = "", reason: str = "", search: str = "",
+    page: int = Query(default=1, ge=1), page_size: int = Query(default=PAGE_SIZE, ge=1, le=PAGE_SIZE),
+    state: str = "", reason: str = "", search: str = "",
 ):
     with staff_database(request) as (database, tenant):
         rows = case_rows(database, tenant, source)
     needle = search.strip().casefold()
-    matches = [
+    candidates = [
         row for row in rows
-        if (not state or state == row["state"]) and (not reason or reason == (row["reason"] or "UNKNOWN"))
-        and (not needle or needle in row["awb"].casefold() or needle in row["ndr_id"].casefold())
+        if not needle or needle in row["awb"].casefold() or needle in row["ndr_id"].casefold()
+        or needle in (row.get("product") or "").casefold()
     ]
-    total_pages = max(1, (len(matches) + PAGE_SIZE - 1) // PAGE_SIZE)
+    # Count the whole matching set before pagination. Each facet respects the other selection.
+    states = Counter(row["state"] for row in candidates if not reason or reason == (row["reason"] or "UNKNOWN"))
+    reasons = Counter(row["reason"] or "UNKNOWN" for row in candidates if not state or state == row["state"])
+    matches = [
+        row for row in candidates
+        if (not state or state == row["state"]) and (not reason or reason == (row["reason"] or "UNKNOWN"))
+    ]
+    total_pages = max(1, (len(matches) + page_size - 1) // page_size)
     page = min(page, total_pages)
-    start = (page - 1) * PAGE_SIZE
+    start = (page - 1) * page_size
     return {
-        "cases": [
-            {key: value for key, value in row.items() if key not in {"shipment", "attempt_day"}}
-            for row in matches[start:start + PAGE_SIZE]
-        ],
-        "metrics": summarize(rows), "page": page, "page_size": PAGE_SIZE,
-        "total": len(matches), "total_pages": total_pages,
+        "cases": [queue_item(row) for row in matches[start:start + page_size]],
+        "state_counts": Counter(row["state"] for row in rows),
+        "reason_counts": Counter(row["reason"] or "UNKNOWN" for row in rows),
+        "metrics": summarize(rows), "page": page, "page_size": page_size,
+        "total": len(matches), "total_pages": total_pages, "filters": {"states": states, "reasons": reasons},
     }
+
+
+class OpenChat(BaseModel):
+    ndr_id: str
+
+
+@router.post("/shipment/start")
+def open_queue_chat(body: OpenChat, request: Request):
+    """Start only the selected, still-eligible sandbox shipment, once."""
+    with staff_database(request) as (database, tenant):
+        row = database.execute(
+            CASE_QUERY + " AND n.ndr_id = ?", (tenant, body.ndr_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Shipment not found.")
+        if row["state"] != "not_contacted" or repo.shipment_opt_out_queued(database, tenant, row["awb"]):
+            raise HTTPException(409, "This shipment is closed, opted out or already contacted.")
+        config = request.app.state
+        agent = config.agent
+        client = TmsClient(agent.base_url, config.ops_tms_key, agent.db_path)
+        event = next((item for item in client.iter_ndrs(awb=row["awb"])
+                      if item.get("ndr_id") == body.ndr_id and item.get("awb") == row["awb"]
+                      and item.get("status") in (None, "open")), None)
+        if not event or event.get("reason_code") != row["reason"]:
+            raise HTTPException(409, "The failure record changed. Refresh the sandbox feed.")
+        shipment = client.shipment(row["awb"])
+        if shipment.get("status") != "NDR" or shipment.get("next_attempt") or shipment.get("opted_out"):
+            raise HTTPException(409, "This shipment is no longer eligible for a chat.")
+        agent.open_ndr_conversation(client, event, shipment, require_unused=True)
+        return {"state": "open"}
 
 
 @router.get("/shipment")
@@ -312,6 +534,88 @@ def shipment_detail(request: Request, ndr_id: str, source: Literal["sandbox", "p
         if not case:
             raise HTTPException(404, "Case not found.")
         return {**case, "messages": [], "timeline": []}
+
+
+# Each row is a completed conversation. A shipment may have several separate runs.
+AUDIT_CASES = """
+    SELECT c.id, n.awb, c.ndr_id, n.reason_code AS reason, e.event AS outcome,
+           order_summary(n.tms_payload) AS product,
+           e.created_at AS ended_at, COALESCE(first.created_at, (
+               SELECT created_at FROM demo_timeline WHERE conversation_id = c.id AND event = 'first_message'
+           )) AS started_at,
+           CASE WHEN e.event = 'outreach_suppressed' THEN opt.state END AS opt_out,
+           job.retry_count, d.status AS delivery_status
+    FROM conversations c
+    JOIN ndrs n ON n.tenant_hash = c.tenant_hash AND n.ndr_id = c.ndr_id
+    JOIN demo_timeline e ON e.rowid = (
+        SELECT MAX(t.rowid) FROM demo_timeline t WHERE t.conversation_id = c.id
+        AND t.event IN ('booking_verified', 'address_update_verified', 'return_verified',
+                        'payment_mode_verified', 'outreach_suppressed', 'abuse_closed')
+    )
+    LEFT JOIN chat_messages first ON first.conversation_id = c.id AND first.kind = 'first_message'
+    LEFT JOIN booking_jobs job ON job.conversation_id = c.id
+    LEFT JOIN opt_out_jobs opt ON opt.conversation_id = c.id
+    LEFT JOIN delivery_checks d ON d.conversation_id = c.id
+    WHERE c.tenant_hash = ?
+"""
+
+
+@router.get("/audit")
+def audit(request: Request):
+    with staff_database(request) as (database, tenant), database:
+        database.execute("BEGIN")
+        pricing, _ = ai_usage.current_rates(database, tenant, request.app.state.llm_pricing)
+        ai_usage.register_estimator(database, pricing)
+        rows = database.execute(f"""
+            WITH closed AS ({AUDIT_CASES}), calls AS (
+                SELECT g.conversation_id,
+                       estimate_inr(g.provider, g.model, g.price_snapshot, g.input_tokens,
+                                    g.output_tokens, g.cached_input_tokens) AS cost
+                FROM llm_usage_events g JOIN closed ON closed.id = g.conversation_id
+            ), spend AS (
+                SELECT conversation_id, COUNT(*) AS calls, SUM(cost) AS spend,
+                       COUNT(*) - COUNT(cost) AS unknown
+                FROM calls GROUP BY conversation_id
+            )
+            SELECT closed.*, COALESCE(spend.calls, 0) AS calls, spend.spend,
+                   COALESCE(spend.unknown, 0) AS unknown
+            FROM closed LEFT JOIN spend ON spend.conversation_id = closed.id
+            ORDER BY ended_at DESC, closed.id DESC
+        """, (tenant,))
+        return {"cases": [dict(row) for row in rows]}
+
+
+@router.get("/audit/{case_id}")
+def audit_detail(case_id: int, request: Request):
+    with staff_database(request) as (database, tenant), database:
+        database.execute("BEGIN")
+        case = database.execute(AUDIT_CASES + " AND c.id = ?", (tenant, case_id)).fetchone()
+        if case is None:
+            raise HTTPException(404, "Closed case not found.")
+        events = [dict(row) for row in database.execute(
+            """SELECT event, detail, created_at FROM demo_timeline
+               WHERE conversation_id = ? ORDER BY rowid""", (case_id,),
+        )]
+        messages = [dict(row) for row in database.execute(
+            """SELECT actor, text, created_at FROM conversation_history
+               WHERE conversation_id = ? ORDER BY id""", (case_id,),
+        )]
+        if not messages:
+            # Older runs stored only individual messages. Reading an audit must not seed or change history.
+            messages = [dict(row) for row in database.execute(
+                """SELECT CASE WHEN kind = 'customer_reply' THEN 'customer' ELSE 'assistant' END AS actor,
+                          text, created_at FROM chat_messages
+                   WHERE conversation_id = ? AND kind IN ('first_message','customer_reply','confirmation_prompt','confirmation')
+                   ORDER BY CASE kind WHEN 'first_message' THEN 1 WHEN 'customer_reply' THEN 2
+                                      WHEN 'confirmation_prompt' THEN 3 ELSE 4 END""", (case_id,),
+            )]
+        usage = ai_usage.summarize(database, tenant, request.app.state.llm_pricing, conversation=case_id)
+        for entry in events:
+            entry["detail"] = re.sub(r"https?://\S+", "[link hidden]", entry["detail"], flags=re.I)
+        for message in messages:
+            message["text"] = re.sub(r"https?://\S+", "[link hidden]", message["text"], flags=re.I)
+        return {**dict(case), "events": events, "messages": messages,
+                "calls": usage["calls"], "spend": usage["estimated_cost_inr"], "unknown": usage["unknown"]}
 
 
 @router.get("/cases/{case_id}")
@@ -342,7 +646,7 @@ def takeover(case_id: int, request: Request):
     with staff_database(request) as (database, tenant), database:
         database.execute("BEGIN IMMEDIATE")
         case = load_case(database, tenant, case_id)
-        if case["state"] in {"resolved", "stopped", "verifying"}:
+        if case["state"] in {"resolved", "stopped", "guardrails", "verifying", "closed"}:
             raise HTTPException(409, "This case is closed or has an update awaiting verification.")
         repo.save_message(database, case_id, "ops_takeover", "staff")
         repo.record(database, case_id, "ops_takeover", "Staff took over the conversation")

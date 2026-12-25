@@ -50,6 +50,7 @@ test('admin session cookies stay in ops and the customer update cursor is forwar
   const login = '/api/ops/login'
   const sync = '/api/ops/sync'
   const scenarios = '/api/ops/scenarios'
+  const scenarioCall = `${scenarios}/${'a'.repeat(32)}/call`
   const scenarioMessages = `${scenarios}/${'a'.repeat(32)}/messages`
   const scenarioUpdates = `${scenarios}/${'a'.repeat(32)}/updates?after=15`
   const updates = `/api/customer/conversations/${'f'.repeat(32)}/updates?after=12`
@@ -63,6 +64,7 @@ test('admin session cookies stay in ops and the customer update cursor is forwar
   assert.equal((await request(handler, 'POST', login, '{}', headers)).headers['Set-Cookie'], session)
   assert.equal((await request(handler, 'POST', ops, '{}', headers)).status, 200)
   assert.equal((await request(handler, 'POST', sync, '{}', headers)).status, 200)
+  assert.equal((await request(handler, 'POST', scenarioCall, '{}', headers)).status, 200)
   assert.equal((await request(handler, 'POST', scenarios, '{"reason":"COD_NOT_READY"}', headers)).status, 200)
   assert.equal((await request(handler, 'POST', scenarioMessages, '{"text":"yes"}', headers)).status, 200)
   assert.equal((await request(handler, 'GET', scenarioUpdates, undefined, headers)).status, 200)
@@ -71,6 +73,19 @@ test('admin session cookies stay in ops and the customer update cursor is forwar
   assert.equal((await request(handler, 'POST', ops, '{}', { 'content-type': 'text/plain' })).status, 415)
   assert.equal((await request(handler, 'POST', '/api/ops/cases/42', '{}', headers)).status, 404)
   assert.deepEqual(calls, [[login, 'POST', headers.cookie], [ops, 'POST', headers.cookie],
-    [sync, 'POST', headers.cookie], [scenarios, 'POST', headers.cookie], [scenarioMessages, 'POST', headers.cookie],
+    [sync, 'POST', headers.cookie], [scenarioCall, 'POST', headers.cookie], [scenarios, 'POST', headers.cookie], [scenarioMessages, 'POST', headers.cookie],
     [scenarioUpdates, 'GET', headers.cookie], [page, 'GET', headers.cookie], [updates, 'GET', undefined]])
+})
+
+test('Costs and queue actions reach the authenticated ops API', async () => {
+  const headers = { 'content-type': 'application/json', cookie: 'dellivery_ops=test' }
+  const handler = createHandler('http://backend.test:8000', async (url, options) => {
+    assert.equal(options.headers.Cookie, headers.cookie)
+    return new Response(JSON.stringify({path: url.pathname + url.search}))
+  })
+  for (const [method, path] of [['GET', '/api/ops/brands'], ['POST', '/api/ops/brands'], ['GET', '/api/ops/costs?page=2&conversation=3'], ['POST', '/api/ops/costs/rates'], ['POST', '/api/ops/shipment/start']]) {
+    const result = await request(handler, method, path, method === 'POST' ? '{}' : undefined, headers)
+    assert.equal(result.status, 200)
+    assert.equal(JSON.parse(result.body).path, path)
+  }
 })

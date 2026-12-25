@@ -10,11 +10,12 @@ const assets = new Map([
   ['/assets/chat.css', ['assets/chat.css', 'text/css; charset=utf-8']],
   ['/assets/ops.js', ['assets/ops.js', 'text/javascript; charset=utf-8']],
   ['/assets/ops.css', ['assets/ops.css', 'text/css; charset=utf-8']],
+  ['/assets/landing.css', ['assets/landing.css', 'text/css; charset=utf-8']],
 ])
 const chatRoute = /^\/api\/customer\/conversations(?:\/[a-f0-9]{32}\/messages)?$/
 const chatUpdates = /^\/api\/customer\/conversations\/[a-f0-9]{32}\/updates$/
-const opsRead = /^\/api\/ops\/(?:overview|shipment|cases(?:\/\d+)?|scenarios\/[a-f0-9]{32}\/updates)$/
-const opsWrite = /^\/api\/ops\/(?:login|logout|sync|cases\/\d+\/(?:takeover|messages|check-delivery)|scenarios(?:\/[a-f0-9]{32}\/messages)?)$/
+const opsRead = /^\/api\/ops\/(?:brands|overview|audit(?:\/\d+)?|costs|shipment|cases(?:\/\d+)?|scenarios\/[a-f0-9]{32}\/updates)$/
+const opsWrite = /^\/api\/ops\/(?:brands|login|logout|shipment\/start|costs\/rates|sync|cases\/\d+\/(?:takeover|messages|check-delivery)|scenarios(?:\/[a-f0-9]{32}\/(?:messages|call))?)$/
 const maxBodyBytes = 4096
 
 function json(response, status, detail) {
@@ -75,7 +76,7 @@ export function createHandler(backendUrl, upstreamFetch = fetch) {
       return
     }
 
-    const asset = assets.get(path)
+    const asset = assets.get(path) || (/^\/assets\/landing-[a-z-]+\.jpg$/.test(path) && [path.slice(1), 'image/jpeg'])
     if (!asset || !['GET', 'HEAD'].includes(request.method)) {
       json(response, 404, 'Not Found')
       return

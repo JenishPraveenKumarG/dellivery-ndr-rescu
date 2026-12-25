@@ -1,11 +1,12 @@
+import { ChatLanguage, openingText, quickReply, useChatLanguage } from './chat-language'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
 
-type Stage = 'awaiting_reply' | 'awaiting_confirmation' | 'pending' | 'verified' | 'failed' | 'stopped' | 'staff'
+type Stage = 'awaiting_reply' | 'awaiting_confirmation' | 'pending' | 'verified' | 'failed' | 'stopped' | 'guardrails' | 'staff'
 type Message = { role: 'assistant' | 'customer' | 'staff'; text: string }
-type Reply = { state: Stage; messages: Message[]; needs_time?: boolean }
-type Conversation = Reply & { conversation_id: string; awb: string; cursor?: number; flow?: 'address' | 'prepaid' | 'return' }
+type Reply = { reply_language?: string; state: Stage; messages: Message[]; needs_time?: boolean }
+type Conversation = Reply & { conversation_id: string; openings?: Record<string, string>; awb: string; cursor?: number; flow?: 'address' | 'prepaid' | 'return' }
 
 const opening: Message = { role: 'assistant', text: 'Hi! You asked for a later delivery. When should we try again?' }
 const quickReplies = ['Tomorrow morning', 'Tomorrow afternoon', 'Tomorrow evening']
@@ -66,6 +67,8 @@ function App() {
   const [messages, setMessages] = useState<Message[]>([])
   const [stage, setStage] = useState<Stage>('awaiting_reply')
   const [needsTime, setNeedsTime] = useState(false)
+  const language = useChatLanguage(chat?.conversation_id)
+  const chips = quickReply(language.language, chat?.reply_language)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -125,7 +128,7 @@ function App() {
         if (disposed) return
         cursor.current = update.cursor
         if (update.messages.length) setMessages(previous => [...previous, ...update.messages])
-        if (update.state === 'staff' || update.state === 'stopped') setStage(update.state)
+        if (update.state === 'staff' || update.state === 'stopped' || update.state === 'guardrails') setStage(update.state)
       } catch {
         // Keep the open chat usable while the next background check retries.
       } finally {
@@ -173,7 +176,10 @@ function App() {
     try {
       const result = mode === 'preview'
         ? previewReply(text)
-        : await post<Reply>(`/api/customer/conversations/${chat?.conversation_id}/messages`, { text })
+        : await post<Reply>(`/api/customer/conversations/${chat?.conversation_id}/messages`, { text, language: visibleText ? chips.code : language.language })
+      if (result.reply_language) {
+        setChat(current => current && { ...current, reply_language: result.reply_language })
+      }
       setStage(result.state)
       setNeedsTime(Boolean(result.needs_time))
       setMessages(previous => [...previous, ...result.messages])
@@ -193,7 +199,7 @@ function App() {
     }
   }
 
-  const finished = stage === 'verified' || stage === 'stopped'
+  const finished = stage === 'verified' || stage === 'stopped' || stage === 'guardrails'
   const isAddress = chat?.flow === 'address'
   const isPrepaid = chat?.flow === 'prepaid'
   const isReturn = chat?.flow === 'return'
@@ -206,7 +212,7 @@ function App() {
     : stage === 'verified' ? (mode === 'preview' ? 'Preview complete' : isReturn ? 'Return requested' : isPrepaid ? 'Online payment selected' : isAddress ? 'Address updated' : 'Delivery rescheduled')
     : stage === 'pending' ? (isReturn ? 'Checking your return' : isPrepaid ? 'Checking your payment mode' : isAddress ? 'Checking your address update' : 'Checking your booking')
     : stage === 'staff' ? 'With delivery support'
-    : stage === 'stopped' ? 'Messages stopped' : 'Delivery attempt missed'
+    : stage === 'guardrails' ? 'Chat closed' : stage === 'stopped' ? 'Messages stopped' : 'Delivery attempt missed'
 
   return (
     <div className="page">
@@ -246,6 +252,7 @@ function App() {
             <span className={`mode-pill ${mode === 'preview' ? 'is-preview' : ''}`}>
               {mode === 'live' ? 'Sandbox chat' : mode === 'preview' ? 'Preview mode' : mode === 'offline' ? 'Offline' : mode === 'unavailable' ? 'Shipment unavailable' : 'Connecting'}
             </span>
+            <ChatLanguage {...language} disabled={busy || mode !== 'live'} />
           </header>
 
           <div className="messages" role="log" aria-label="Conversation messages" ref={messageList}>
@@ -266,7 +273,7 @@ function App() {
                         <span>{paymentLink[1]}<br />
                           <a href={paymentLink[2]} target="_blank" rel="noopener noreferrer">Open payment link</a>
                         </span>
-                      ) : message.text}
+                      ) : openingText(message.text, index, language.language, chat?.openings)}
                     </div>
                   </div>
                 </div>
@@ -276,15 +283,15 @@ function App() {
             {showOptions && (
               <div className="suggestions">
                 {stage === 'awaiting_reply' ? (isReturn ? ['Keep parcel', 'Return parcel'] : needsTime ? ['Morning', 'Afternoon', 'Evening'] : quickReplies).map(text => (
-                  <button className="chip" key={text} onClick={() => void send(text)}><Icon name={isReturn ? 'package' : 'calendar'} size={15} />{text}</button>
+                  <button className="chip" key={text} onClick={() => void send(text, chips.label(text))}><Icon name={isReturn ? 'package' : 'calendar'} size={15} />{chips.label(text)}</button>
                 )) : (
                   <>
-                    <button className="chip confirm" onClick={() => void send('yes', stage === 'pending' ? checkLabel : 'Yes')}>
+                    <button className="chip confirm" onClick={() => void send('yes', chips.label(stage === 'pending' ? checkLabel : 'Yes'))}>
                       <Icon name={stage === 'pending' ? 'clock' : 'check'} size={16} />
-                      {stage === 'pending' ? checkLabel : confirmLabel}
+                      {chips.label(stage === 'pending' ? checkLabel : confirmLabel)}
                     </button>
                     {isReturn && stage === 'awaiting_confirmation' &&
-                      <button className="chip" onClick={() => void send('Keep parcel')}>Keep parcel</button>}
+                      <button className="chip" onClick={() => void send('Keep parcel', chips.label('Keep parcel'))}>{chips.label('Keep parcel')}</button>}
                   </>
                 )}
               </div>
@@ -292,7 +299,7 @@ function App() {
             {notice && <div className="notice" role="status"><Icon name="info" size={17} /><span>{notice}</span>
               {mode === 'offline' || mode === 'unavailable' ? <><button onClick={() => void connect()}>Reconnect</button><button onClick={showPreview}>Try preview</button></>
                 : stage !== 'pending' && <button onClick={() => void connect()}>Reconnect</button>}</div>}
-            {stage === 'stopped' && <div className="mode-note">This conversation is closed.</div>}
+            {(stage === 'stopped' || stage === 'guardrails') && <div className="mode-note">This conversation is closed.</div>}
             {stage === 'staff' && <div className="mode-note">Delivery support is handling this conversation.</div>}
           </div>
 

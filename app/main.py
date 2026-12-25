@@ -11,8 +11,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.agent.llm import configured_slot_model
+from app.agent import brand_config
 from app.agent.orchestrator import ConversationError, Orchestrator
 from app.api.customer import router as customer_router
+from app.api.webhooks import router as webhook_router
+from app.worker.outreach import outreach_loop
 from app.api.eval import router
 from app.api.ops import router as ops_router
 from app.config import read_settings
@@ -33,11 +36,11 @@ async def reminder_loop(db_path, tenant, reminder_seconds, handoff_seconds):
         await asyncio.sleep(2)
 
 
-async def ndr_sync_loop(client, refresh_seconds):
+async def ndr_sync_loop(client, refresh_seconds, outreach=False):
     while True:
         more = False
         try:
-            more = await asyncio.to_thread(process_sync_page, client, refresh_seconds=refresh_seconds)
+            more = await asyncio.to_thread(process_sync_page, client, refresh_seconds=refresh_seconds, outreach=outreach)
         except sqlite3.Error:
             logging.getLogger("uvicorn.error").warning("Could not sync sandbox cases. Will retry.")
         # Pace bulk reads so the shared request budget also serves live chats.
@@ -65,6 +68,10 @@ def create_app(settings=None, *, db_path=None, wait_seconds=20):
     if ops_enabled and (not ops_key or not ops_password):
         raise ValueError("Set TMS_API_KEY and OPS_ADMIN_PASSWORD when ENABLE_OPS_API is enabled.")
 
+    secret = config.get("NDR_WEBHOOK_SECRET", "").strip()
+    if secret and (not ops_enabled or not config.get("TMS_BASE_URL") or len(secret) < 32):
+        raise ValueError("NDR webhook requires ops, TMS_BASE_URL and a secret of at least 32 characters.")
+
     @asynccontextmanager
     async def lifespan(app):
         tasks = []
@@ -79,7 +86,9 @@ def create_app(settings=None, *, db_path=None, wait_seconds=20):
             if config.get("TMS_BASE_URL"):
                 client = TmsClient(config["TMS_BASE_URL"], ops_key, db_path)
                 refresh_seconds = max(1, int(config.get("OPS_SYNC_INTERVAL_SECONDS") or "300"))
-                tasks.append(asyncio.create_task(ndr_sync_loop(client, refresh_seconds)))
+                tasks.append(asyncio.create_task(ndr_sync_loop(client, refresh_seconds, bool(secret))))
+                if secret:
+                    tasks.append(asyncio.create_task(outreach_loop(app.state.agent, client)))
         try:
             yield
         finally:
@@ -90,10 +99,13 @@ def create_app(settings=None, *, db_path=None, wait_seconds=20):
                     await task
 
     app = FastAPI(title="Dellivery NDR Rescue", lifespan=lifespan)
+    app.state.llm_pricing = configured_pricing(config)
     app.state.agent = Orchestrator(
         config.get("TMS_BASE_URL", ""), db_path, wait_seconds, configured_slot_model(config),
-        llm_dialogue=config.get("ENABLE_LLM_DIALOGUE", "").lower() not in {"0", "false", "no"},
+        pricing=app.state.llm_pricing, llm_dialogue=config.get("ENABLE_LLM_DIALOGUE", "").lower() not in {"0", "false", "no"},
     )
+
+    app.state.agent.brand_defaults = brand_config.seeds(config.get("BRAND_CONFIG_JSON"))
 
     @app.get("/health")
     def health():
@@ -126,8 +138,10 @@ def create_app(settings=None, *, db_path=None, wait_seconds=20):
         app.state.ops_tms_key = ops_key
         app.state.ops_admin_user = config.get("OPS_ADMIN_USER") or "admin"
         app.state.ops_admin_password = ops_password
-        app.state.llm_pricing = configured_pricing(config)
         app.include_router(ops_router)
+        if secret:
+            app.state.ndr_secret = secret
+            app.include_router(webhook_router)
     if config.get("ENABLE_CUSTOMER_DEMO", "").lower() in {"1", "true", "yes"}:
         app.state.customer_shipment = (
             config.get("TMS_API_KEY", ""), config.get("CUSTOMER_DEMO_AWB", ""),

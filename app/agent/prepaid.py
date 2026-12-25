@@ -17,8 +17,10 @@ def matches(shipment, request):
     }
 
 
-def confirmation(shipment):
-    message = "Your shipment was switched to online payment. Payment is pending."
+PAYMENT_PENDING = "Your shipment was switched to online payment. Payment is pending."
+
+
+def confirmation(shipment, message=PAYMENT_PENDING):
     link = shipment.get("payment_link")
     if isinstance(link, str) and not any(character.isspace() for character in link):
         try:

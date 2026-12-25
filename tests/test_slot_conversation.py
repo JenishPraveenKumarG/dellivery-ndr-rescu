@@ -35,6 +35,8 @@ class SlotConversationTest(unittest.TestCase):
             return response
 
         extracted_slots = {
+            "day after tomorrow": (2, None),
+            "after noon": (None, "afternoon", "after 12:00"),
             "tomorrow": (1, None),
             "noon": (None, "afternoon"),
             "actually tomorrow morning": (1, "morning"),
@@ -96,6 +98,12 @@ class SlotConversationTest(unittest.TestCase):
             self.assertEqual(unclear["state"], "awaiting_reply")
             self.assertEqual(reply("yes"), unclear)
             self.assertEqual(writes, [])
+
+            with patch("app.agent.parser.today_in_india", return_value=date(2026, 12, 25)):
+                self.assertIn("Sunday", reply("yes day after tomorrow")["messages"][0]["text"])
+                reply("tomorrow")
+                self.assertIn("2026-12-26 (afternoon)", reply("after noon")["messages"][0]["text"])
+                self.assertEqual(writes, [])
 
             reply("Tomorrow afternoon")
             changed_again = reply("Evening instead")
@@ -181,6 +189,21 @@ class SlotConversationTest(unittest.TestCase):
             self.assertEqual(client.post(messages, json={"text": "yes"}).status_code, 200)
             self.assertEqual(provider_calls.call_count, 4)
 
+            costs = client.get("/api/ops/costs").json()
+            self.assertEqual(costs["calls"], 5)
+            self.assertEqual(costs["unknown"], 1)
+            self.assertEqual(costs["legacy"], 1)
+            self.assertEqual(costs["resolved"], 1)
+            self.assertEqual(costs["conversations"], 1)
+            self.assertEqual([(row["task"], row["calls"]) for row in costs["tasks"]], [("slot", 4), (None, 1)])
+            self.assertEqual(len({row["turn_id"] for row in costs["attempts"] if row["task"]}), 4)
+            self.assertNotIn(token, json.dumps(costs))
+            self.assertEqual(client.get("/api/ops/costs?conversation=9999").json()["calls"], 0)
+            self.assertEqual(client.get("/api/ops/costs?page=2").json()["attempts"], [])
+            with patch.dict(client.app.state.llm_pricing[1], {}, clear=True):
+                frozen = client.get("/api/ops/costs").json()
+                self.assertAlmostEqual(frozen["estimated_cost_inr"], 0.08041 - 0.007225)
+                self.assertEqual(frozen["unknown"], 2)
             usage = client.get("/api/ops/overview").json()["ai_usage"]
             self.assertEqual((usage["calls"], usage["failed_calls"], usage["incomplete_usage"]), (5, 1, 1))
             self.assertEqual((usage["input_tokens"], usage["output_tokens"], usage["reasoning_tokens"]), (1800, 350, 75))
@@ -192,6 +215,16 @@ class SlotConversationTest(unittest.TestCase):
             self.assertAlmostEqual(usage["estimated_cost_inr"], 0.08041)
             self.assertEqual(usage["estimated_per_resolved_inr"], usage["estimated_cost_inr"])
             self.assertIsNone(client.get("/api/ops/overview?source=pilot").json()["ai_usage"])
+            rates_path = "/api/ops/costs/rates"
+            rates = {"provider": "gemini", "model": "test-model", "exchange": "90",
+                     "incoming": "1.25", "outgoing": "3", "cached": "0.10"}
+            self.assertEqual(TestClient(client.app).post(rates_path, json=rates).status_code, 401)
+            self.assertEqual(client.post(rates_path, json={**rates, "incoming": "-1"}).status_code, 422)
+            self.assertEqual(client.post(rates_path, json=rates).status_code, 200)
+            after = client.get("/api/ops/costs").json()
+            self.assertEqual(after["pricing"]["rates"]["gemini:test-model"], ["1.25", "3", "0.10"])
+            self.assertEqual(after["pricing"]["exchange"], "90")
+            self.assertAlmostEqual(after["estimated_cost_inr"], 0.08041 - 0.007225 + 0.02205)
             with closing(open_database(path)) as database:
                 rows = database.execute(
                     """SELECT t.token, g.provider, g.model, g.input_tokens, g.output_tokens, g.reasoning_tokens,

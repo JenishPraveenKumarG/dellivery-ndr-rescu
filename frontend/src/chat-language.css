@@ -1,0 +1,23 @@
+select.chat-language {
+  margin-left: auto;
+  flex: none;
+  width: 108px;
+  padding: 7px 10px;
+  border: 1px solid #ffffff60;
+  border-radius: 9px;
+  color: white;
+  background: #ffffff16;
+  font-weight: 600;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  color-scheme: dark;
+}
+.chat-language option { background: #17243b; color: white; }
+.chat-language:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+.chat-language:disabled { opacity: .7; cursor: default; }
+@media (max-width: 540px) {
+  .chat-top .mode-pill { display: none; }
+  select.chat-language { width: 89px; padding: 6px 4px; font-size: 12px; }
+  .scenario-chat-heading h2, .chat-top h2 { font-size: 14px; }
+}

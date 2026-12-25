@@ -1,0 +1,54 @@
+"""Local PII detection before the delivery vocabulary allowlist."""
+
+import re
+from functools import lru_cache
+
+
+
+@lru_cache(maxsize=1)
+def analyzer():
+    from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer
+    from presidio_analyzer.nlp_engine import SpacyNlpEngine
+
+    engine = AnalyzerEngine(nlp_engine=SpacyNlpEngine(
+        models=[{"lang_code": "en", "model_name": "en_core_web_sm"}]
+    ))
+    # CONTACT covers email locally without fetching a public suffix list.
+    engine.registry.remove_recognizer("EmailRecognizer")
+    patterns = {
+        "CONTACT": r"\S+@\S+|(?:https?://|www\.)\S+|(?<!\d)(?:\+?91[ -]?)?[6-9](?:[ -]?\d){9}(?!\d)",
+        "POSTCODE": r"(?<!\d)\d{6}(?!\d)",
+        "STREET_ADDRESS": r"(?:\b(?:address|landmark|flat|house|apartment|पता|முகவரி)\s*(?:is\b|है)?\s*[:#-]?\s+|\b\d+\s+(?=[^,;.!?]*\b(?:street|road|lane|avenue)\b))[^,;.!?\n]{1,120}",
+        "NAMED_PERSON": r"(?:\bmy name is|\bmera naam|मेरा नाम|என் பெயர்|\bname:)\s+[^,;.!?\n]{1,80}",
+    }
+    for entity, expression in patterns.items():
+        engine.registry.add_recognizer(PatternRecognizer(
+            supported_entity=entity, patterns=[Pattern(entity, expression, 1.0)]
+        ))
+    return engine
+
+
+def redact_reply(text):
+    # English NER can mistake Hinglish scheduling words for names.
+    # Keep explicit name and address matches even when they contain this phrase.
+    slots = list(re.finditer(
+        r"(?<!\w)(?:kal(?=\s+delivery\b)|(?:kal|parso|parson|aaj)\s+(?:shaam|sham|subah|dopahar)|"
+        r"(?:आज|कल|परसों)\s+(?:सुबह|दोपहर|शाम))(?!\w)", text, re.I,
+    ))
+    try:
+        matches = analyzer().analyze(
+            text=text, language="en",
+            entities=["PERSON", "PHONE_NUMBER", "LOCATION",
+                      "CONTACT", "POSTCODE", "STREET_ADDRESS", "NAMED_PERSON"],
+        )
+    except Exception:
+        # Never fall back to sending customer text on detector failure.
+        return ""
+    result = list(text)
+    for match in matches:
+        if match.entity_type in {"PERSON", "LOCATION"} and any(
+            slot.start() <= match.start and match.end <= slot.end() for slot in slots
+        ):
+            continue
+        result[match.start:match.end] = " " * (match.end - match.start)
+    return "".join(result)

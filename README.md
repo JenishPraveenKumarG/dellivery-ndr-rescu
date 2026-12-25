@@ -22,7 +22,7 @@ npm --prefix frontend install
 npm --prefix frontend run dev
 ```
 
-Open [the start page](http://127.0.0.1:5173) and choose **Customer** to open the chat. Type a request or tap a suggested time, then check the proposed slot and tap **Confirm slot**. The button sends the same `yes` as the terminal demo. The frontend forwards customer requests to FastAPI, which keeps the sandbox and model keys. The demo accepts only the configured AWB and is intended for local sandbox testing.
+Open the [standalone customer chat](http://127.0.0.1:5173/chat). Type a request or tap a suggested time, then check the proposed slot and tap **Confirm slot**. The button sends the same `yes` as the terminal demo. The frontend forwards customer requests to FastAPI, which keeps the sandbox and model keys. The demo accepts only the configured AWB and is intended for local sandbox testing.
 
 Automatic selection skips cases that already have a local conversation, cases already scheduled, and opted-out shipments. The selected shipment stays fixed until FastAPI restarts. For a specific case, set `CUSTOMER_DEMO_AWB` to its AWB instead. If a fixed AWB shows **Shipment unavailable**, use `auto` or pick another open AWB and restart only FastAPI.
 
@@ -42,6 +42,8 @@ The frontend server uses `http://127.0.0.1:8000` by default. Set `BACKEND_URL` o
 Set `OPS_ADMIN_PASSWORD` to a private password in the ignored `.env.local` file. The username defaults to `admin`. Set `OPS_ADMIN_USER` if you want a different username. From the project root, activate `.venv` and run `python main.py`. In a second terminal, run `npm --prefix frontend run dev`.
 
 Open [Admin](http://127.0.0.1:5173/ops), sign in, and choose **Scenarios**. Select a failure reason to open a fresh sandbox shipment and reply in the embedded chat. Once a TMS update is verified, the panel keeps the result visible and loads the next unused shipment for that reason. Use **Find next case** to retry an unavailable feed or move on after `STOP`.
+
+For judging, submit the deployed landing-page URL. To show a **Hackathon demo login** card, set `PUBLIC_DEMO_USERNAME` and `PUBLIC_DEMO_PASSWORD` in the frontend build environment, then rebuild. Use the same dedicated demo values for `OPS_ADMIN_USER` and `OPS_ADMIN_PASSWORD` on the separate sandbox backend. Anyone who visits the landing page can read the public demo credentials.
 
 To run the standalone customer chat alongside Admin with faster reminder and handoff timers, use this backend command instead:
 
@@ -126,6 +128,7 @@ LLM_PROVIDER=groq
 
 Restart FastAPI and send a new scheduling request in customer chat. The admin dashboard records the model used and estimates its cost when a matching price is configured. Switch back to Gemini with `LLM_PROVIDER=gemini`. Each request goes to the selected provider.
 
+Customer text goes through local Microsoft Presidio detection before the vocabulary filter in both dialogue and slot-only modes. Install requirements including the English spaCy model before starting the API. The first model turn loads it into memory. English name detection and patterns for Indian contact details, pincodes and address cues are best effort, especially for Hindi and Tamil. Detector errors produce empty customer input for the model. This filter applies to model requests only. SQLite and authorized TMS actions use original details.
 With a provider configured, the model interprets replies after the opening and drafts the response. It receives allowlisted delivery words and structured conversation state. Address details, shipment records, and full chat messages stay out of provider calls. Python controls confirmation and TMS writes. Exact `STOP` works without a model, and natural opt-outs such as “stop messaging me” use the same opt-out flow. Set `ENABLE_LLM_DIALOGUE=0` to use the slot-only model path during troubleshooting.
 
 ### Estimate LLM cost by model
@@ -151,3 +154,73 @@ The shared usage record contains the internal conversation ID, provider, model, 
 To check the conversation across turns, send `Tomorrow works`, then `Evening works`. The chat should ask only for the missing time, then show the exact date and evening slot. Before confirming, try `Actually, make it tomorrow morning`. Check that the new proposal says morning. An unclear correction withdraws the previous proposal, so a bare `yes` cannot book it.
 
 `Noon` means afternoon when choosing a broad slot. For a reply such as `tomorrow evening after 6`, the chat proposes evening and shows the requested time separately. Confirmation records that time in the TMS booking note. Dellivery still books the broad slot, and the requested time is not guaranteed.
+
+### Replay the 300 pilot conversations
+
+From the repository root run `.venv/bin/python -m scripts.eval_harness --failures`.
+Use `--json` for the full breakdown and failed conversation IDs. Each run uses
+temporary SQLite storage, a simulated TMS and a fixed Monday in India (21 December
+2026). Offline mode substitutes a small rule-based slot extractor and disables
+hosted dialogue. Use `--live-llm` to send masked model inputs to the configured
+provider and incur provider charges. TMS writes stay local in both modes.
+
+Scores measure agreement with the supplied examples, grouped by reason, language
+and action. No-promise checks use a limited phrase scan and write checks.
+The examples also informed the implementation, so these are regression results.
+
+### Finance warning
+
+Overview and Costs & usage flag estimated LLM spend **above ₹10 per verified case**.
+A partial estimate omits calls with missing usage or pricing. A missing denominator
+shows no warning. This measures model spend per verified update, including returns.
+For the pilot finance KPI use total pilot costs and confirmed rescued deliveries.
+
+### Optional NDR push and polling
+
+Set a separate high-entropy `NDR_WEBHOOK_SECRET` (at least 32 characters) in the
+backend environment with ops enabled, TMS credentials, and the TMS base URL.
+Restart the backend. Leaving the secret empty keeps manual outreach and normal
+feed polling. Enabling it also starts automated outreach for new open reports
+after the first complete baseline scan. Existing rows stay available for staff.
+
+Send directly to the backend over HTTPS with the secret in the Authorization
+header. The browser proxy does not forward this server-to-server route.
+
+```http
+POST /api/webhooks/ndr
+Authorization: Bearer <NDR_WEBHOOK_SECRET>
+Content-Type: application/json
+
+{"event":"ndr.created","data":{"ndr_id":"TEST-NDR","awb":"TEST-AWB"}}
+```
+
+The endpoint accepts the two identifiers directly or under data. HTTP 202
+acknowledges durable receipt. Replays return queued=false. The worker checks
+the report and shipment against the configured tenant before opening the
+browser chat. Polling continues every five minutes after each completed scan
+by default. Both sources share a queue and the existing TMS rate limiter.
+For a new sandbox, let the first scan finish before testing missed events.
+To check locally run `.venv/bin/python -m unittest tests.test_outreach`.
+
+The sandbox documents POST /v1/webhooks with a callback URL only. Confirm the
+sender's authentication and payload before registering the public callback.
+If needed, use a trusted receiver that verifies the sender and forwards the
+above format with the bearer secret. Keep secrets out of callback URLs.
+
+### In-browser call demo
+
+Open **Admin → Scenarios** in Chrome on localhost or HTTPS. Pick a fresh case,
+wait 15 seconds without replying, click **Call**, then **Answer** in the same chat.
+After the assistant speaks, tap **Speak** for each reply. Allow microphone access.
+Try “tomorrow morning” and confirm only if the proposed date and slot are right.
+The case follows the normal chat confirmation, TMS verification and audit flow.
+The call closes after the final spoken reply. End call returns to text.
+
+The browser supplies speech recognition and voices. Recognition may use an
+external browser service. Use synthetic demo details. The app receives text
+and stores call states, with no audio upload to the app. This simulates an
+incoming call inside the scenario, without dialing a telephone number.
+Transient call signaling and microphone network errors retry after 1 and 2
+seconds. A declined or unanswered call consumes the single reminder. Set
+OPS_REMINDER_SECONDS above 15 to allow time to initiate a call before the
+regular chat reminder. The default is 900 seconds.

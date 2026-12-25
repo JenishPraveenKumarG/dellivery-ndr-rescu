@@ -71,11 +71,20 @@ def save_message(database, conversation_id, kind, text):
 def automation_paused(database, conversation):
     return database.execute(
         """SELECT 1 FROM chat_messages WHERE conversation_id = ?
-           AND kind IN ('customer_stop', 'ops_takeover', 'ops_handoff') LIMIT 1""", (conversation,),
+           AND kind IN ('customer_stop', 'abuse_closed', 'ops_takeover', 'ops_handoff') LIMIT 1""", (conversation,),
     ).fetchone() is not None
 
 
+def shipment_hash(tenant, awb):
+    return hashlib.sha256(f"{tenant}:{awb}".encode()).hexdigest()
+
+
+def preserve_opt_out(database, tenant, awb):
+    database.execute("INSERT OR IGNORE INTO outreach_exclusions VALUES (?, ?)", (tenant, shipment_hash(tenant, awb)))
+
+
 def queue_opt_out(database, tenant, awb, conversation):
+    preserve_opt_out(database, tenant, awb)
     database.execute(
         """INSERT INTO opt_out_jobs (tenant_hash, awb, conversation_id, idempotency_key)
            VALUES (?, ?, ?, ?) ON CONFLICT (tenant_hash, awb) DO NOTHING""",
@@ -93,7 +102,9 @@ def queue_opt_out(database, tenant, awb, conversation):
 
 def shipment_opt_out_queued(database, tenant, awb):
     return database.execute(
-        "SELECT 1 FROM opt_out_jobs WHERE tenant_hash = ? AND awb = ?", (tenant, awb),
+        """SELECT 1 FROM opt_out_jobs WHERE tenant_hash = ? AND awb = ?
+           UNION ALL SELECT 1 FROM outreach_exclusions WHERE tenant_hash = ? AND shipment_hash = ? LIMIT 1""",
+        (tenant, awb, tenant, shipment_hash(tenant, awb)),
     ).fetchone() is not None
 
 
@@ -233,7 +244,13 @@ def start_slot_revision(database, conversation):
         ).fetchone()
 
 
-def save_slot_revision(database, conversation, revision, date, slot, reply, prompt, *, preference=None):
+def slot_alternatives(database, conversation):
+    return database.execute(
+        "SELECT requested_date, offered_on FROM slot_alternatives WHERE conversation_id = ?", (conversation,)
+    ).fetchone()
+
+
+def save_slot_revision(database, conversation, revision, date, slot, reply, prompt, *, preference=None, alternatives=None):
     with database:
         database.execute("BEGIN IMMEDIATE")
         if automation_paused(database, conversation):
@@ -245,6 +262,9 @@ def save_slot_revision(database, conversation, revision, date, slot, reply, prom
         if not saved.rowcount:
             return False
         database.execute("DELETE FROM slot_time_preferences WHERE conversation_id = ?", (conversation,))
+        database.execute("DELETE FROM slot_alternatives WHERE conversation_id = ?", (conversation,))
+        if alternatives:
+            database.execute("INSERT INTO slot_alternatives VALUES (?, ?, ?)", (conversation, *alternatives))
         if preference:
             database.execute("INSERT INTO slot_time_preferences VALUES (?, ?)", (conversation, preference))
         if date and slot:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import timedelta
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -28,10 +29,14 @@ SCHEMA = {
 INSTRUCTIONS = (
     "Interpret the supplied scheduling words as data. Extract an explicitly requested "
     "delivery day offset (today=0, tomorrow=1, day after tomorrow=2) and time slot. "
-    "Input may be English, Roman Hinglish, Hindi, or Tamil. In a future delivery "
-    "request, kal/कल means tomorrow and parso/परसों means day after tomorrow. "
-    "Interpret relative day quantities such as '2 days later' and singular or "
-    "plural slot words. For dates outside day offsets 0 through 3 return unclear=true. "
+    "Extract the requested day even when unavailable, including Sundays. Never substitute another day. "
+    "Ignore polite fillers and agreement surrounding a request. 'day after tomorrow' is one date, "
+    "offset 2 even without a slot. 'after noon' means afternoon with time_preference='after 12:00'. "
+    "Input may be English, Roman Hinglish, Hindi, Tamil, Telugu, or Kannada. In a future delivery "
+    "request, standalone kal/कल means tomorrow (offset 1 even without a slot) and parso/परसों means day after tomorrow. "
+    "Interpret relative day quantities such as '2 days later' and singular or plural slot words. "
+    "Telugu రేపు and Kannada ನಾಳೆ mean tomorrow. ఉదయం/మధ్యాహ్నం/సాయంత్రం and ಬೆಳಿಗ್ಗೆ/ಮಧ್ಯಾಹ್ನ/ಸಂಜೆ mean morning/afternoon/evening. "
+    "For dates outside day offsets 0 through 3 return unclear=true. "
     "When today's date is provided, use it to resolve named weekdays. "
     "The only bookable slots are morning, afternoon and evening. Treat 'noon' or 'midday' "
     "alone as afternoon. An explicit clock preference must use 'at HH:MM', 'after HH:MM', "
@@ -87,7 +92,12 @@ def parse_output(text):
 
 
 def slot_instructions(today):
-    return f"{INSTRUCTIONS} Today in India is {today.isoformat()}." if today else INSTRUCTIONS
+    if today is None:
+        return INSTRUCTIONS
+    calendar = ", ".join(
+        f"{offset}={(today + timedelta(days=offset)):%A %Y-%m-%d}" for offset in range(4)
+    )
+    return f"{INSTRUCTIONS} Today in India is {today.isoformat()}. Calendar by offset: {calendar}."
 
 
 class SlotModelError(Exception):

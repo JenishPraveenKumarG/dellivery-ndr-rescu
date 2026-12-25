@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useState } from 'react'
 
 const colors = ['#4a58e9', '#24a894', '#a070e4', '#ed943d', '#e46584', '#7d8ca8']
 const lookup = new Intl.NumberFormat('en-IN')
@@ -6,7 +6,7 @@ const dayLabel = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'shor
 export type OverviewData = {
   metrics: {
     total_cases: number; contacted: number; resolved: number; rescued_percent: number | null
-    delivery_checks: number; average_resolution_seconds: number | null
+    delivered: number; delivery_checks: number; average_resolution_seconds: number | null
   }
   reasons: Record<string, number>
   states: Record<string, number>
@@ -14,14 +14,8 @@ export type OverviewData = {
   attention: { ndr_id: string; awb: string; reason: string | null }[]
   daily_attempts: { day: string; count: number }[]
   ai_usage: {
-    calls: number; failed_calls: number; input_tokens: number; output_tokens: number; reasoning_tokens: number
-    reported_calls: number; incomplete_usage: number; unpriced_calls: number; pricing_configured: boolean
+    unknown: number; calls: number; blocks: {abuse: number; redirects: number}
     estimated_cost_inr: number | null; estimated_per_resolved_inr: number | null
-    models: {
-      provider: string; model: string; calls: number; failed_calls: number
-      input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null
-      estimated_cost_inr: number | null
-    }[]
   } | null
 }
 type QueueFilter = { reason?: string; state?: string; ndrId?: string }
@@ -86,85 +80,6 @@ function estimatedAmount(value: number | null) {
   return rupees.format(value)
 }
 
-function ModelUsageSummary({ usage }: { usage: NonNullable<OverviewData['ai_usage']> }) {
-  return <dl className="model-usage-summary">
-    <div><dt>Model calls</dt><dd>{lookup.format(usage.calls)}{usage.failed_calls > 0 && <small>{lookup.format(usage.failed_calls)} failed</small>}</dd></div>
-    <div><dt>Reported tokens</dt><dd>{usage.reported_calls ? lookup.format(usage.input_tokens + usage.output_tokens) : '—'}</dd></div>
-    <div><dt>Est. spend</dt><dd>{estimatedAmount(usage.estimated_cost_inr)}</dd></div>
-    <div><dt className="per-resolved-label" title="Estimated cost per resolved case">Per resolved</dt><dd>{estimatedAmount(usage.estimated_per_resolved_inr)}</dd></div>
-  </dl>
-}
-
-function AiUsage({ usage }: { usage: NonNullable<OverviewData['ai_usage']> }) {
-  const slot = useRef<HTMLDivElement>(null)
-  const card = useRef<HTMLElement>(null)
-  const modelArea = useRef<HTMLDivElement>(null)
-  const modelPager = useRef<HTMLDivElement>(null)
-  const [capacity, setCapacity] = useState(Infinity)
-  const [page, setPage] = useState(1)
-  const modelCount = usage.models.length
-  useLayoutEffect(() => {
-    const available = slot.current
-    const panel = card.current
-    const area = modelArea.current
-    const pager = modelPager.current
-    if (!available || !panel || !area || !pager) return
-    const measure = () => {
-      const header = area.querySelector('thead')
-      const row = area.querySelector('tbody tr')
-      if (!available.clientHeight || !header || !row?.offsetHeight) return
-      const visiblePagerHeight = pager.getAttribute('aria-hidden') === 'true' ? 0 : pager.offsetHeight
-      const panelChrome = panel.offsetHeight - area.offsetHeight - visiblePagerHeight
-      const availableRows = available.clientHeight - panelChrome - header.offsetHeight
-      const allModelsFit = modelCount * row.offsetHeight <= availableRows
-      setCapacity(allModelsFit ? modelCount : Math.max(1, Math.floor((availableRows - pager.offsetHeight) / row.offsetHeight)))
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    for (const element of [available, panel, area]) observer.observe(element)
-    return () => observer.disconnect()
-  }, [modelCount])
-  const pageSize = Math.min(capacity, modelCount) || 1
-  const totalPages = Math.max(1, Math.ceil(modelCount / pageSize))
-  const hasMorePages = totalPages > 1
-  const currentPage = Math.min(page, totalPages)
-  const first = (currentPage - 1) * pageSize
-  const modelNames: Record<string, string> = { gemini: 'Gemini', openai: 'OpenAI', groq: 'Groq', grok: 'Grok' }
-  const needsUsageNote = !usage.pricing_configured || usage.incomplete_usage > 0 || usage.unpriced_calls > 0
-  return <div className="ai-usage-slot" ref={slot}>
-    <section className="panel ai-usage analytics-card" ref={card} aria-label="LLM usage and estimated cost">
-      <div className="panel-heading"><h2>LLM usage</h2><span className="badge verifying">Estimated cost</span></div>
-      {usage.calls === 0 ? <p className="empty">No model calls recorded for this sandbox yet.</p> : <>
-        <ModelUsageSummary usage={usage} />
-        <div className="model-area" ref={modelArea}>
-          <table className="model-table" aria-label="Usage breakdown by provider and model">
-            <thead><tr><th scope="col">Model</th><th scope="col">Calls</th><th scope="col">Input</th><th scope="col" title="Includes reasoning tokens where reported">Output</th><th scope="col">Est. ₹</th></tr></thead>
-            <tbody>{usage.models.slice(first, first + pageSize).map(row =>
-              <tr key={`${row.provider}:${row.model}`}>
-                <th scope="row" title={row.model}><span>{row.model}</span><small>{modelNames[row.provider] || row.provider}</small></th>
-                <td>{lookup.format(row.calls)}{row.failed_calls > 0 && <small>{lookup.format(row.failed_calls)} failed</small>}</td>
-                <td>{row.input_tokens === null ? '—' : lookup.format(row.input_tokens)}
-                  {!!row.cached_input_tokens && <small>{lookup.format(row.cached_input_tokens)} cached</small>}</td>
-                <td>{row.output_tokens === null ? '—' : lookup.format(row.output_tokens)}</td>
-                <td>{estimatedAmount(row.estimated_cost_inr)}</td>
-              </tr>)}</tbody>
-          </table>
-        </div>
-        <div className="pager model-pager" ref={modelPager} aria-label="Model pages" aria-hidden={!hasMorePages}>
-          <span>{first + 1}–{Math.min(first + pageSize, modelCount)} of {modelCount} models</span>
-          <div><button type="button" className="quiet" aria-label="Previous model page" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>‹</button>
-            <button type="button" className="quiet" aria-label="Next model page" disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)}>›</button></div>
-        </div>
-        {needsUsageNote && <p className="usage-note">
-          {!usage.pricing_configured && 'Add model prices and USD–INR to estimate spend.'}
-          {usage.incomplete_usage > 0 && ` ${lookup.format(usage.incomplete_usage)} missing token counts.`}
-          {usage.unpriced_calls > 0 && ` ${lookup.format(usage.unpriced_calls)} unpriced calls with reported tokens.`}
-        </p>}
-      </>}
-    </section>
-  </div>
-}
-
 export function OverviewSkeleton() {
   return <div className="overview-loading" role="status" aria-label="Loading delivery overview">
     <div className="metrics overview-metrics" aria-hidden="true">
@@ -177,12 +92,13 @@ export function OverviewSkeleton() {
   </div>
 }
 
-export function OpsOverview({ overview, pilot, reasons, statuses, openQueue, retrySync, busy }: {
+export function OpsOverview({ overview, pilot, reasons, statuses, openQueue, retrySync, busy, showCosts }: {
   overview: OverviewData; pilot: boolean; reasons: Record<string, string>; statuses: Record<string, string>
+  showCosts: () => void
   openQueue: (filter?: QueueFilter) => void; retrySync: () => void; busy: boolean
 }) {
-  const [chart, setChart] = useState<'reasons' | 'daily' | 'status'>('reasons')
-  const [panel, setPanel] = useState<'insights' | 'usage'>('insights')
+  const [chart, setChart] = useState<'reasons' | 'daily' | 'status' | 'spend'>('reasons')
+  const usage = overview.ai_usage
   const { metrics, sync, attention } = overview
   const workflow = Object.entries(overview.states).sort((a, b) => b[1] - a[1])
   const syncing = sync?.state === 'queued' || sync?.state === 'running'
@@ -234,20 +150,17 @@ export function OpsOverview({ overview, pilot, reasons, statuses, openQueue, ret
       <div><span>Rescued</span><strong>{metrics.rescued_percent == null ? '—' : `${metrics.rescued_percent}%`}</strong><small>{metrics.delivery_checks} deliveries checked</small></div>
       <div><span>Avg. verified update</span><strong>{duration(metrics.average_resolution_seconds)}</strong><small>From first contact</small></div>
     </section>
-    {overview.ai_usage && <nav className="overview-panel-tabs" aria-label="Overview panels">
-      <button type="button" aria-pressed={panel === 'insights'} onClick={() => setPanel('insights')}>Case insights</button>
-      <button type="button" aria-pressed={panel === 'usage'} onClick={() => setPanel('usage')}>LLM usage</button>
-    </nav>}
-    <div className="overview-panels" data-panel={panel}>
+    <div className="overview-panels">
       <section className="case-insights" aria-label="Case insights">
         <nav className="insights-tabs" aria-label="Case insight charts">
           <button type="button" aria-pressed={chart === 'reasons'} onClick={() => setChart('reasons')}>Failure reasons</button>
           <button type="button" aria-pressed={chart === 'daily'} onClick={() => setChart('daily')}>Daily attempts</button>
           {!pilot && <button type="button" aria-pressed={chart === 'status'} onClick={() => setChart('status')}>Case status</button>}
+          {usage && <button type="button" aria-pressed={chart === 'spend'} onClick={() => setChart('spend')}>Spend</button>}
         </nav>
         <div className="insight-grid">
           <div className={`panel insight-section reasons-section ${chart === 'reasons' ? 'active' : ''}`}>
-            <header className="insight-heading"><h3>Failure reasons</h3><small>Share of failed cases</small></header>
+            <header className="insight-heading"><h3>Failure reasons</h3><small>Case share</small></header>
             <ReasonChart values={overview.reasons} labels={reasons} onReason={reason => openQueue({ reason })} />
           </div>
           <div className={`panel insight-section daily-section ${chart === 'daily' ? 'active' : ''}`}>
@@ -258,9 +171,30 @@ export function OpsOverview({ overview, pilot, reasons, statuses, openQueue, ret
             <header className="insight-heading"><h3>Case status</h3></header>
             <CaseStatus workflow={workflow} labels={statuses} onState={state => openQueue({ state })} />
           </div>}
+          {usage && <section className={`panel insight-section ops-spend ${chart === 'spend' ? 'active' : ''}`} aria-label="Spend and guardrails">
+            <header className="insight-heading"><h3>Spend &amp; guardrails</h3><small>All time</small></header>
+            <button className="spend-total" onClick={showCosts}>
+              <span>{usage.unknown ? 'Partial LLM spend' : 'Est. LLM spend'}</span>
+              <strong>{estimatedAmount(usage.estimated_cost_inr)}</strong>
+              <small>{usage.unknown ? usage.unknown + ' calls missing cost' : 'View costs & usage ↗'}</small>
+            </button>
+            <button onClick={showCosts}><span>Per verified case</span><strong>{estimatedAmount(usage.estimated_per_resolved_inr)}</strong></button>
+            <button onClick={showCosts}><span>Guardrail blocks</span><strong>{lookup.format(usage.blocks.abuse + usage.blocks.redirects)}</strong>
+              <small>{usage.blocks.abuse} abuse closures · {usage.blocks.redirects} redirects</small></button>
+          </section>}
+          {usage && <section className="panel delivery-results" aria-label="Delivery outcomes">
+            <header className="insight-heading"><h3>Delivery outcomes</h3><small>{metrics.delivery_checks} checked</small></header>
+            <div className="delivery-counts">
+              <span><strong>{lookup.format(metrics.delivered)}</strong>Delivered</span>
+              <span><strong>{lookup.format(metrics.delivery_checks - metrics.delivered)}</strong>Other outcomes</span>
+            </div>
+            <div className="delivery-track" aria-hidden="true">
+              <span style={{width: (metrics.delivery_checks ? 100 * metrics.delivered / metrics.delivery_checks : 0) + '%'}} />
+            </div>
+          </section>}
         </div>
       </section>
-      {overview.ai_usage && <AiUsage usage={overview.ai_usage} />}
+
     </div>
     </>}
   </>

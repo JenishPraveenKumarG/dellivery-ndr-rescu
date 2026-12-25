@@ -3,32 +3,441 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#11182f">
-    <title>Dellivery · Delivery Support</title>
-    <link rel="stylesheet" href="/assets/ops.css">
+    <meta name="theme-color" content="#f5f6fa">
+    <meta name="description" content="Dellivery NDR Rescue turns failed delivery attempts into verified next steps through customer chat.">
+    <title>Dellivery · Delivery Rescue</title>
+    <link rel="stylesheet" href="/assets/landing.css">
   </head>
-  <body class="portal">
-    <main class="portal-shell">
-      <div class="portal-content">
-        <a class="brand" href="/"><span class="brand-symbol" aria-hidden="true">d</span>dellivery<span class="brand-dot">.</span></a>
-        <h1>Delivery support</h1>
-        <nav class="role-list" aria-label="Choose your workspace">
-          <a class="role-card" href="/chat">
-            <span class="role-icon" aria-hidden="true">↗</span>
-            <strong>Customer chat</strong>
-            <span>Get help with your delivery.</span>
-          </a>
-          <a class="role-card" href="/ops">
-            <span class="role-icon" aria-hidden="true">↗</span>
-            <strong>Admin workspace</strong>
-            <span>Review cases and reply to customers.</span>
-          </a>
-        </nav>
-        <footer class="workspace-copyright">© 2026 Dellivery</footer>
-      </div>
-      <div class="portal-visual" aria-hidden="true">
-        <div class="brand-graphic"><span></span><span></span><span></span></div>
-      </div>
+  <body>
+    <header class="site-header shell">
+      <a class="site-brand" href="/" data-section="overview" aria-label="Dellivery home"><span aria-hidden="true">d</span>dellivery.</a>
+      <nav aria-label="Main navigation">
+        <a href="/" class="is-active" data-section="overview" aria-current="true">Overview</a>
+        <a href="#how-it-works" data-section="how-it-works">How it works</a>
+        <a href="#problems-we-solve" data-section="problems-we-solve">Why it fails</a>
+        <a class="sign-in" href="/ops">Admin sign-in <span aria-hidden="true">↗</span></a>
+      </nav>
+    </header>
+
+    <main class="shell">
+      <section class="hero" id="overview" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="kicker"><span class="kicker-dot" aria-hidden="true"></span>Dellivery NDR Rescue</p>
+          <h1 id="hero-title">Give every <span class="missed-slash">missed delivery</span> a <em>second chance.</em></h1>
+          <p class="hero-description">When a parcel can’t be delivered, a companion helps the customer choose what happens next. Dellivery verifies the update so the courier and operations team can act on it.</p>
+          <div class="hero-actions">
+            <a class="primary-link light-beam-link" href="/ops">Launch demo <span aria-hidden="true">↗</span></a>
+            <a class="text-link" href="#how-it-works" data-section="how-it-works">See the workflow <span aria-hidden="true">↓</span></a>
+          </div>
+          <!-- demo-credentials -->
+          <ul class="hero-highlights" aria-label="Platform capabilities">
+            <li><span class="highlight-icon" aria-hidden="true">✓</span> Multilingual chat</li>
+            <li><span class="highlight-icon" aria-hidden="true">✓</span> Verified TMS writes</li>
+            <li><span class="highlight-icon" aria-hidden="true">✓</span> Instant staff takeover</li>
+          </ul>
+        </div>
+        <div class="hero-stage">
+          <figure class="hero-visual">
+            <img class="hero-slide is-current" src="/assets/landing-parcel-delivered.jpg" alt="A courier hands a parcel to a customer at her door" data-kicker="Example resolution" data-title="Re-attempt scheduled" data-status="Verified in the delivery system" fetchpriority="high">
+            <img class="hero-slide" data-src="/assets/landing-delivery-attempt.jpg" alt="A courier waits at an apartment door with a parcel" data-kicker="01 · Failed attempt" data-title="NDR event detected" data-status="Outreach opens automatically" aria-hidden="true">
+            <img class="hero-slide" data-src="/assets/landing-customer-reply.jpg" alt="A customer replies on her phone" data-kicker="02 · Customer chat" data-title="Preferred slot confirmed" data-status="English, Hindi, Hinglish &amp; Tamil" aria-hidden="true">
+            <img class="hero-slide" data-src="/assets/landing-ops-review.jpg" alt="An operations specialist reviews a shipment" data-kicker="03 · Operations desk" data-title="Live queue &amp; audit trail" data-status="One-click human takeover" aria-hidden="true">
+            <img class="hero-slide" data-src="/assets/landing-courier-reattempt.jpg" alt="A courier picks up a parcel for another delivery attempt" data-kicker="04 · Back on route" data-title="Courier dispatched" data-status="Idempotent booking locked in" aria-hidden="true">
+            <span class="hero-stage-badge" aria-hidden="true"><span class="badge-dot"></span><span class="stage-index">01 / 05</span></span>
+            <div class="hero-dots" role="tablist" aria-label="Delivery journey photos">
+              <button type="button" class="hero-dot is-active" role="tab" aria-selected="true" aria-label="Photo 1 of 5"></button>
+              <button type="button" class="hero-dot" role="tab" aria-selected="false" aria-label="Photo 2 of 5"></button>
+              <button type="button" class="hero-dot" role="tab" aria-selected="false" aria-label="Photo 3 of 5"></button>
+              <button type="button" class="hero-dot" role="tab" aria-selected="false" aria-label="Photo 4 of 5"></button>
+              <button type="button" class="hero-dot" role="tab" aria-selected="false" aria-label="Photo 5 of 5"></button>
+            </div>
+            <figcaption class="example">
+              <span class="example-kicker">Example resolution</span>
+              <strong>Re-attempt scheduled</strong>
+              <span class="example-status"><span aria-hidden="true">✓</span> Verified in the delivery system</span>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="problem" data-reveal aria-labelledby="problem-title">
+        <div class="problem-copy">
+          <p class="problem-kicker"><span class="problem-kicker-dot" aria-hidden="true"></span>Why act fast</p>
+          <h2 id="problem-title">Missed deliveries are expensive.</h2>
+          <p>The operations desk calls customers manually, and some parcels are already marked for return by the time the customer answers.</p>
+        </div>
+        <dl class="problem-metrics" aria-label="Pilot brief figures">
+          <div class="metric-card metric-card--failure">
+            <div class="metric-top">
+              <dt>First-attempt failures</dt>
+              <span class="metric-badge" aria-hidden="true">!</span>
+            </div>
+            <dd data-count="18" data-suffix="%" data-decimals="0">18%</dd>
+            <small>of cash-on-delivery shipments</small>
+            <div class="metric-meter" aria-hidden="true"><span></span></div>
+          </div>
+          <div class="metric-card metric-card--freight">
+            <div class="metric-top">
+              <dt>Two-way freight</dt>
+              <span class="metric-badge" aria-hidden="true">⇄</span>
+            </div>
+            <dd data-range-start="150" data-range-end="200" data-prefix="₹">₹150–₹200</dd>
+            <small>per return to origin</small>
+            <div class="metric-route" aria-hidden="true">
+              <span>Hub</span><i></i><span>Doorstep</span><i></i><span>RTO</span>
+            </div>
+          </div>
+        </dl>
+      </section>
+
+      <section class="workflow" id="how-it-works" aria-labelledby="workflow-title">
+        <div class="section-heading" data-reveal>
+          <p class="kicker">How it works</p>
+          <h2 id="workflow-title">From failed attempt to a verified next step.</h2>
+        </div>
+        <ol class="workflow-steps" data-reveal>
+          <li>
+            <div class="step-head">
+              <span class="step-number" aria-hidden="true">01</span>
+              <span class="step-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+              </span>
+            </div>
+            <h3>Detect the failure</h3>
+            <p>Read the courier’s non-delivery report and identify why the attempt failed.</p>
+          </li>
+          <li>
+            <div class="step-head">
+              <span class="step-number" aria-hidden="true">02</span>
+              <span class="step-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/></svg>
+              </span>
+            </div>
+            <h3>Start the right chat</h3>
+            <p>Ask about the reported issue in the customer’s language. Send one reminder if they stay silent.</p>
+          </li>
+          <li>
+            <div class="step-head">
+              <span class="step-number" aria-hidden="true">03</span>
+              <span class="step-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+              </span>
+            </div>
+            <h3>Confirm the change</h3>
+            <p>Review the proposed slot, address, payment switch, or return with the customer before updating the delivery system.</p>
+          </li>
+          <li>
+            <div class="step-head">
+              <span class="step-number" aria-hidden="true">04</span>
+              <span class="step-icon" aria-hidden="true">✓</span>
+            </div>
+            <h3>Verify the outcome</h3>
+            <p>Read back the saved update. Staff can review the history and take over when a case needs help.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="delivery-problems" id="problems-we-solve" aria-labelledby="delivery-problems-title">
+        <div class="section-heading" data-reveal>
+          <p class="kicker">Problems we solve</p>
+          <h2 id="delivery-problems-title">Why deliveries fail.</h2>
+          <p class="problems-intro">A different next step for each failure reason. The figures come from 2,000 failed attempts in the pilot dataset.</p>
+        </div>
+        <ul class="delivery-problem-grid">
+          <li class="delivery-problem delivery-problem--contact" data-reveal>
+            <div class="delivery-problem-top"><span aria-hidden="true">↗</span><strong data-count="37.85" data-suffix="%" data-decimals="2">37.85%</strong></div>
+            <h3>Customer unreachable</h3>
+            <p>The courier couldn’t reach the customer. The chat confirms a new date and delivery slot.</p>
+            <div class="problem-meter" aria-hidden="true"><span style="--share: 37.85%"></span></div>
+          </li>
+          <li class="delivery-problem delivery-problem--address" data-reveal>
+            <div class="delivery-problem-top"><span aria-hidden="true">⌖</span><strong data-count="23.10" data-suffix="%" data-decimals="2">23.10%</strong></div>
+            <h3>Wrong or incomplete address</h3>
+            <p>The courier couldn’t find the drop-off. The chat collects a correction, checks the pincode, and saves the address.</p>
+            <div class="problem-meter" aria-hidden="true"><span style="--share: 23.10%"></span></div>
+          </li>
+          <li class="delivery-problem delivery-problem--later" data-reveal>
+            <div class="delivery-problem-top"><span aria-hidden="true">◷</span><strong data-count="13.50" data-suffix="%" data-decimals="2">13.50%</strong></div>
+            <h3>Later delivery requested</h3>
+            <p>The customer needs a different time. The chat confirms their preferred date and slot and books another attempt.</p>
+            <div class="problem-meter" aria-hidden="true"><span style="--share: 13.50%"></span></div>
+          </li>
+          <li class="delivery-problem delivery-problem--refused" data-reveal>
+            <div class="delivery-problem-top"><span aria-hidden="true">↶</span><strong data-count="13.30" data-suffix="%" data-decimals="2">13.30%</strong></div>
+            <h3>Customer refused the parcel</h3>
+            <p>The customer may no longer want the parcel. The chat offers a choice and records a return after explicit confirmation.</p>
+            <div class="problem-meter" aria-hidden="true"><span style="--share: 13.30%"></span></div>
+          </li>
+          <li class="delivery-problem delivery-problem--payment" data-reveal>
+            <div class="delivery-problem-top"><span aria-hidden="true">₹</span><strong data-count="12.25" data-suffix="%" data-decimals="2">12.25%</strong></div>
+            <h3>Cash on delivery unavailable</h3>
+            <p>The customer doesn’t have cash ready. The chat can switch the shipment to online payment and share the payment link after consent.</p>
+            <div class="problem-meter" aria-hidden="true"><span style="--share: 12.25%"></span></div>
+          </li>
+        </ul>
+        <aside class="outreach-safeguard" aria-labelledby="opt-out-title" data-reveal>
+          <span aria-hidden="true">⊘</span>
+          <div>
+            <h3 id="opt-out-title">Customer says STOP</h3>
+            <p>The chat sends one closing reply, records the opt-out in Dellivery, and stops further messages. Staff can review the case history.</p>
+          </div>
+          <span class="safeguard-pill">0 follow-ups</span>
+        </aside>
+      </section>
+
+      <section class="demo-cta" data-reveal aria-labelledby="demo-title">
+        <div class="cta-orbit" aria-hidden="true"><span></span><span></span></div>
+        <div>
+          <h2 id="demo-title">Follow a case from chat to resolution.</h2>
+          <p>Open Admin and choose Scenarios to try a live sandbox case and see the result in the operations queue.</p>
+        </div>
+        <a class="primary-link" href="/ops">Open the demo <span aria-hidden="true">↗</span></a>
+      </section>
     </main>
+
+    <footer class="site-footer shell"><span>© 2026 Dellivery</span><a href="https://github.com/JenishPraveenKumarG/dellivery-ndr-rescu">View source <span aria-hidden="true">↗</span></a></footer>
+
+    <script>
+      (() => {
+        const visual = document.querySelector('.hero-visual');
+        const slides = [...document.querySelectorAll('.hero-slide')];
+        const dots = [...document.querySelectorAll('.hero-dot')];
+        const stageIndex = document.querySelector('.stage-index');
+        const captionKicker = document.querySelector('.example-kicker');
+        const captionTitle = document.querySelector('.example strong');
+        const captionStatus = document.querySelector('.example-status');
+        const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+        let current = 0;
+        let timer;
+        let generation = 0;
+        const prepared = new Map();
+
+        function syncCaption(slide, index) {
+          if (stageIndex) stageIndex.textContent = `0${index + 1} / 0${slides.length}`;
+          if (!slide || !captionKicker || !captionTitle || !captionStatus) return;
+          captionKicker.textContent = slide.dataset.kicker || 'Example resolution';
+          captionTitle.textContent = slide.dataset.title || 'Re-attempt scheduled';
+          captionStatus.lastChild.textContent = ' ' + (slide.dataset.status || 'Verified in the delivery system');
+        }
+
+        function prepareSlide(index) {
+          if (!prepared.has(index)) {
+            const frame = slides[index];
+            if (!frame.hasAttribute('src')) frame.src = frame.dataset.src;
+            prepared.set(index, frame.decode().then(() => true, () => {
+              prepared.delete(index);
+              return false;
+            }));
+          }
+          return prepared.get(index);
+        }
+
+        async function goToSlide(next) {
+          if (next === current || !slides[next]) return false;
+          const playback = generation;
+          if (!(await prepareSlide(next)) || playback !== generation || current === next) return false;
+          const frame = slides[next];
+          slides[current].classList.remove('is-current');
+          slides[current].setAttribute('aria-hidden', 'true');
+          frame.classList.add('is-current');
+          frame.removeAttribute('aria-hidden');
+          dots.forEach((dot, idx) => {
+            const active = idx === next;
+            dot.classList.toggle('is-active', active);
+            dot.setAttribute('aria-selected', String(active));
+          });
+          syncCaption(frame, next);
+          current = next;
+          if (!motion.matches && !document.hidden) void prepareSlide((current + 1) % slides.length);
+          return true;
+        }
+
+        function updatePlayback() {
+          generation += 1;
+          window.clearInterval(timer);
+          visual.classList.toggle('is-paused', motion.matches || document.hidden);
+          if (motion.matches || document.hidden) return;
+          void prepareSlide((current + 1) % slides.length);
+          timer = window.setInterval(() => {
+            goToSlide((current + 1) % slides.length);
+          }, 4500);
+        }
+
+        dots.forEach((dot, idx) => {
+          dot.addEventListener('click', async () => {
+            if (idx === current) return;
+            const selection = ++generation;
+            window.clearInterval(timer);
+            await goToSlide(idx);
+            if (selection === generation) updatePlayback();
+          });
+        });
+        motion.addEventListener('change', updatePlayback);
+        document.addEventListener('visibilitychange', updatePlayback);
+        updatePlayback();
+      })();
+
+      (() => {
+        const motion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+        const reduced = Boolean(motion && motion.matches);
+        const targets = Array.from(document.querySelectorAll('[data-reveal]'));
+        const navLinks = Array.from(document.querySelectorAll('.site-header nav a[data-section]'));
+        const sectionLinks = Array.from(document.querySelectorAll('a[data-section]'));
+        const sections = ['overview', 'how-it-works', 'problems-we-solve']
+          .map((id) => document.getElementById(id))
+          .filter(Boolean);
+
+        let activeSection = 'overview';
+        let lockUntil = 0;
+        let rafId = 0;
+
+        const setActiveSection = (id) => {
+          if (!id || activeSection === id) return;
+          activeSection = id;
+          navLinks.forEach((link) => {
+            const active = link.dataset.section === id;
+            link.classList.toggle('is-active', active);
+            if (active) link.setAttribute('aria-current', 'true');
+            else link.removeAttribute('aria-current');
+          });
+        };
+
+        const animateNumbers = (container) => {
+          if (reduced) return;
+          const nodes = container.querySelectorAll('[data-count], [data-range-start]');
+          nodes.forEach((node) => {
+            if (node.dataset.counted) return;
+            node.dataset.counted = '1';
+            const duration = 950;
+            const start = performance.now();
+            if (node.hasAttribute('data-range-start')) {
+              const from = Number(node.dataset.rangeStart);
+              const to = Number(node.dataset.rangeEnd);
+              const prefix = node.dataset.prefix || '';
+              const tick = (now) => {
+                const progress = Math.min(1, (now - start) / duration);
+                const eased = 1 - Math.pow(1 - progress, 3);
+                node.textContent = `${prefix}${Math.round(from * eased)}–${prefix}${Math.round(to * eased)}`;
+                if (progress < 1) window.requestAnimationFrame(tick);
+              };
+              window.requestAnimationFrame(tick);
+              return;
+            }
+            const targetVal = Number(node.dataset.count);
+            const decimals = Number(node.dataset.decimals || '0');
+            const suffix = node.dataset.suffix || '';
+            const tick = (now) => {
+              const progress = Math.min(1, (now - start) / duration);
+              const eased = 1 - Math.pow(1 - progress, 3);
+              node.textContent = `${(targetVal * eased).toFixed(decimals)}${suffix}`;
+              if (progress < 1) window.requestAnimationFrame(tick);
+            };
+            window.requestAnimationFrame(tick);
+          });
+        };
+
+        const reveal = (el) => {
+          el.classList.add('is-visible');
+          animateNumbers(el);
+        };
+        const revealAll = () => targets.forEach(reveal);
+
+        sectionLinks.forEach((link) => {
+          link.addEventListener('click', (event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+            const id = link.dataset.section;
+            const target = id ? document.getElementById(id) : null;
+            if (!target) return;
+            event.preventDefault();
+            if (window.location.hash) {
+              history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
+            lockUntil = performance.now() + (reduced ? 0 : 750);
+            setActiveSection(id);
+            const targetTop = target.getBoundingClientRect().top + window.scrollY;
+            targets.forEach((el) => {
+              if (el.getBoundingClientRect().top + window.scrollY <= targetTop + 240) reveal(el);
+            });
+            const behavior = reduced ? 'auto' : 'smooth';
+            if (id === 'overview') window.scrollTo({ top: 0, behavior });
+            else target.scrollIntoView({ behavior, block: 'start' });
+          });
+        });
+
+        const syncActiveFromScroll = () => {
+          rafId = 0;
+          if (performance.now() < lockUntil) return;
+          if (window.scrollY < 140) {
+            setActiveSection('overview');
+            return;
+          }
+          if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 24) {
+            setActiveSection('problems-we-solve');
+            return;
+          }
+          let currentId = 'overview';
+          for (const section of sections) {
+            if (section.getBoundingClientRect().top <= 170) currentId = section.id;
+          }
+          setActiveSection(currentId);
+        };
+
+        window.addEventListener('scroll', () => {
+          if (!rafId) rafId = window.requestAnimationFrame(syncActiveFromScroll);
+        }, { passive: true });
+
+        if (window.location.hash) {
+          const initialId = window.location.hash.slice(1);
+          if (sections.some((section) => section.id === initialId)) {
+            setActiveSection(initialId);
+            revealAll();
+          }
+        }
+
+        if (reduced || !('IntersectionObserver' in window) || !targets.length) return;
+
+        const revealAboveFold = () => {
+          const cutoff = window.innerHeight * 0.96;
+          targets.forEach((el) => {
+            if (el.getBoundingClientRect().top < cutoff) reveal(el);
+          });
+        };
+
+        const observer = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            reveal(entry.target);
+            observer.unobserve(entry.target);
+          });
+        }, { threshold: 0.06, rootMargin: '0px 0px -32px 0px' });
+
+        revealAboveFold();
+        targets.forEach((el) => {
+          if (!el.classList.contains('is-visible')) observer.observe(el);
+        });
+
+        const pending = targets.some((el) => !el.classList.contains('is-visible'));
+        if (!pending) return;
+
+        document.documentElement.classList.add('reveal-ready');
+        const onScrollOrResize = () => {
+          if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 12) {
+            revealAll();
+            observer.disconnect();
+            window.removeEventListener('scroll', onScrollOrResize);
+            window.removeEventListener('resize', onScrollOrResize);
+          } else {
+            revealAboveFold();
+          }
+        };
+        window.addEventListener('scroll', onScrollOrResize, { passive: true });
+        window.addEventListener('resize', onScrollOrResize, { passive: true });
+        window.addEventListener('hashchange', () => {
+          if (!window.location.hash) return;
+          revealAll();
+          observer.disconnect();
+        });
+      })();
+    </script>
   </body>
 </html>

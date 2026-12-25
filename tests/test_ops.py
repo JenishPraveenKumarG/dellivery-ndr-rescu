@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 
+from app.db.ai_usage import record_call
 from app.db.repo import read_message, save_message, save_ndrs, start_conversation, tenant_hash
 from app.db.schema import open_database
 from app.main import create_app
@@ -52,6 +53,11 @@ class OpsTest(unittest.TestCase):
             self.assertEqual(client.post(scenarios, json=later).status_code, 401)
             client.post("/api/ops/login", json={"username": "admin", "password": "password"}).raise_for_status()
             self.assertEqual(client.post(scenarios, json={"reason": "UNKNOWN"}).status_code, 422)
+            with patch.object(TmsClient, "iter_ndrs", side_effect=TmsError(429, 4.2)):
+                limited = client.post(scenarios, json=later)
+                self.assertEqual(limited.status_code, 429)
+                self.assertEqual(limited.headers["retry-after"], "5")
+                self.assertIn("finding a case", limited.json()["detail"])
             opened = {}
             for reason, opening in reasons.items():
                 response = client.post(scenarios, json={"reason": reason})
@@ -59,14 +65,57 @@ class OpsTest(unittest.TestCase):
                 opened[reason] = response.json()
                 self.assertEqual(response.json()["awb"], f"{reason}-0")
                 self.assertIn(opening, response.json()["messages"][0]["text"].casefold())
+                self.assertEqual(set(opened[reason]["openings"]), {"hi", "ta", "te", "kn", "hinglish"})
+            missed = opened["CUSTOMER_NOT_REACHABLE"]
+            self.assertIn("संपर्क नहीं कर पाए", missed["openings"]["hi"])
+            missed_path = f"{scenarios}/{missed['conversation_id']}/messages"
+            auto = client.post(missed_path, json={"text": "कल", "language": "auto"}).json()
+            self.assertEqual(auto["reply_language"], "hi")
+            self.assertRegex(auto["messages"][0]["text"], "[अ-ह]")
+            followup = client.post(missed_path, json={"text": "yes", "language": "auto"}).json()
+            self.assertRegex(followup["messages"][0]["text"], "[अ-ह]")
+            tamil = client.post(missed_path, json={"text": "நாளை", "language": "auto"}).json()
+            self.assertEqual(tamil["reply_language"], "ta")
+            self.assertRegex(tamil["messages"][0]["text"], "[அ-ஹ]")
+            english = client.post(missed_path, json={"text": "tomorrow evening", "language": "auto"}).json()
+            self.assertEqual(english["reply_language"], "en")
+            self.assertIn("evening", english["messages"][0]["text"])
             chat = opened[later["reason"]]
             messages = f"{scenarios}/{chat['conversation_id']}/messages"
-            self.assertEqual(client.post(messages, json={"text": "tomorrow evening"}).json()["state"], "awaiting_confirmation")
-            self.assertEqual(client.post(messages, json={"text": "yes"}).json()["state"], "verified")
+            self.assertEqual(client.post(messages, json={"text": "yes", "language": "invalid"}).status_code, 422)
+            proposal = client.post(messages, json={"text": "tomorrow evening", "language": "te"}).json()
+            self.assertEqual(proposal["state"], "awaiting_confirmation")
+            self.assertIn("సాయంత్రం", proposal["messages"][0]["text"])
+            writes.assert_not_called()
+            confirmed = client.post(messages, json={"text": "అవును", "language": "te"}).json()
+            self.assertEqual(confirmed["state"], "verified")
+            self.assertIn("బుక్ అయింది", confirmed["messages"][0]["text"])
+            writes.assert_called_once()
+            audit = "/api/ops/audit"
+            self.assertEqual(TestClient(client.app).get(audit).status_code, 401)
+            closed = client.get(audit).json()["cases"]
+            self.assertEqual([item["id"] for item in closed], [chat["case_id"]])
+            self.assertEqual(closed[0]["calls"], 0)
+            self.assertIsNone(closed[0]["spend"])
+            with closing(open_database(path)) as database:
+                record_call(database, chat["case_id"], "test", "mock", 1000, 500, 0, 20, True,
+                            task="interpret", pricing=(80, {"test:mock": (1, 2, None)}))
+                record_call(database, chat["case_id"], "test", "mock", None, None, None, 25, False,
+                            task="draft")
+            priced = client.get(audit).json()["cases"][0]
+            self.assertEqual((priced["calls"], priced["unknown"]), (2, 1))
+            self.assertAlmostEqual(priced["spend"], 0.16)
+            detail = client.get(f"{audit}/{chat['case_id']}").json()
+            self.assertEqual(detail["outcome"], "booking_verified")
+            self.assertEqual(detail["spend"], priced["spend"])
+            self.assertIn("booking_requested", [event["event"] for event in detail["events"]])
+            self.assertTrue(any(message["actor"] == "customer" for message in detail["messages"]))
+            self.assertNotIn(chat["conversation_id"], json.dumps(detail))
             writes.assert_called_once()
             next_chat = client.post(scenarios, json=later).json()
             self.assertEqual(next_chat["awb"], "FUTURE_DELIVERY_REQUESTED-1")
             self.assertNotEqual(next_chat["conversation_id"], chat["conversation_id"])
+            self.assertEqual(client.get(f"{audit}/{next_chat['case_id']}").status_code, 404)
             self.assertEqual(client.post(scenarios, json=later).status_code, 404)
             with closing(open_database(path)) as database:
                 other = tenant_hash("other-key")
@@ -141,6 +190,43 @@ class OpsTest(unittest.TestCase):
                 {"day": "2026-12-23", "count": 1}, {"day": "2026-12-24", "count": 0}, {"day": "2026-12-25", "count": 1},
             ])
 
+    def test_queue_starts_only_the_selected_eligible_shipment(self):
+        config = {"ENABLE_OPS_API": "1", "OPS_ADMIN_PASSWORD": "test-password",
+                  "TMS_API_KEY": "test-tms-key", "TMS_BASE_URL": "https://invalid.example"}
+        event = {"ndr_id": "E1", "awb": "SHIP", "reason_code": "ADDRESS_ISSUE", "status": "open",
+                 "address": {"city": "Chennai", "line1": "PRIVATE"}, "attempt_no": 2,
+                 "brand": "Example", "items": [{"name": "Blue Tee", "qty": 2, "sku": "PRIVATE"}, {"name": "Cap"}],
+                 "attempted_at": "2026-12-25T01:00:00Z", "customer": {"name": "PRIVATE"}}
+        with TemporaryDirectory() as directory, patch.object(TmsClient, "iter_ndrs", side_effect=lambda **kw: iter([event])), \
+                patch.object(TmsClient, "shipment") as shipment, patch.object(TmsClient, "book") as book:
+            path = Path(directory) / "cases.db"
+            with closing(open_database(path)) as db:
+                save_ndrs(db, tenant_hash(config["TMS_API_KEY"]), {"data": [event]})
+            client = TestClient(create_app(config, db_path=path))
+            start = "/api/ops/shipment/start"
+            body = {"ndr_id": "E1"}
+            self.assertEqual(client.post(start, json=body).status_code, 401)
+            client.post("/api/ops/login", json={"username": "admin", "password": "test-password"}).raise_for_status()
+            self.assertEqual(client.post(start, json={"ndr_id": "missing"}).status_code, 404)
+            queue = client.get("/api/ops/cases?page_size=8").json()
+            self.assertEqual(queue["page_size"], 8)
+            self.assertEqual(queue["cases"][0]["city"], "Chennai")
+            self.assertEqual(queue["cases"][0]["product"], "Example · Blue Tee × 2 · Cap")
+            self.assertEqual(client.get("/api/ops/cases?search=blue").json()["total"], 1)
+            self.assertEqual(queue["cases"][0]["attempt_no"], 2)
+            self.assertNotIn("PRIVATE", json.dumps(queue))
+            for blocked in ({"opted_out": True}, {"next_attempt": {"date":"2026-12-26"}}, {"status":"DELIVERED"}):
+                shipment.return_value = {"status":"NDR", **blocked}
+                self.assertEqual(client.post(start, json=body).status_code, 409)
+            shipment.return_value = {"status": "NDR"}
+            self.assertEqual(client.post(start, json=body).status_code, 200)
+            self.assertEqual(client.post(start, json=body).status_code, 409)
+            detail = client.get("/api/ops/shipment?ndr_id=E1").json()
+            self.assertEqual(detail["state"], "open")
+            self.assertEqual(len(detail["messages"]), 1)
+            self.assertEqual(detail["shipment"]["city"], "Chennai")
+            book.assert_not_called()
+
     def test_queue_pages_all_ndrs_and_keeps_pilot_records_separate(self):
         settings = {"ENABLE_OPS_API": "1", "OPS_ADMIN_PASSWORD": "test-password", "TMS_API_KEY": "test-tms-key"}
         tenant = tenant_hash(settings["TMS_API_KEY"])
@@ -169,6 +255,9 @@ class OpsTest(unittest.TestCase):
             self.assertEqual([case["ndr_id"] for page in pages for case in page["cases"]], [item["ndr_id"] for item in items])
             filtered = client.get("/api/ops/cases?reason=ADDRESS_ISSUE&search=ship-100").json()
             self.assertEqual(filtered["total"], 1)
+            self.assertEqual(filtered["filters"]["states"], {"not_contacted": 1})
+            self.assertEqual(filtered["filters"]["reasons"], {"ADDRESS_ISSUE": 1})
+            self.assertEqual(pages[0]["filters"]["reasons"], {"ADDRESS_ISSUE": 101})
             self.assertEqual(filtered["cases"][0]["state"], "not_contacted")
             self.assertEqual(client.get("/api/ops/shipment?ndr_id=PRIVATE").status_code, 404)
             overview = client.get("/api/ops/overview").json()

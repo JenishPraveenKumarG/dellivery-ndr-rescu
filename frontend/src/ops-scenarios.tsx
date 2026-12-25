@@ -1,3 +1,5 @@
+import { ScenarioCall } from './scenario-call'
+import { ChatLanguage, openingText, quickReply, useChatLanguage } from './chat-language'
 import React, { useEffect, useRef, useState } from 'react'
 
 const scenarios = [
@@ -9,16 +11,25 @@ const scenarios = [
   { id: 'stop', reason: 'CUSTOMER_NOT_REACHABLE', name: 'Customer opted out', detail: 'Send STOP to end delivery messages and reminders.', hint: 'Send STOP and check the closing reply.', icon: '⊘' },
 ] as const
 
+const verifiedSummary = {
+  unreachable: 'The next delivery attempt is booked.',
+  later: 'The next delivery attempt is booked.',
+  address: 'The delivery address has been updated.',
+  payment: 'The payment method has been switched to online payment.',
+  return: 'The parcel has been marked for return.',
+  stop: 'Delivery messages have been stopped.',
+}
+
 type Scenario = typeof scenarios[number]
-type Stage = 'awaiting_reply' | 'awaiting_confirmation' | 'pending' | 'verified' | 'failed' | 'stopped' | 'staff'
+type Stage = 'awaiting_reply' | 'awaiting_confirmation' | 'pending' | 'verified' | 'failed' | 'stopped' | 'guardrails' | 'staff'
 type Message = { role: 'assistant' | 'customer' | 'staff'; text: string }
-type Reply = { state: Stage; messages: Message[]; needs_time?: boolean }
-type Chat = Reply & { conversation_id: string; awb: string; cursor: number }
+type Reply = { reply_language?: string; state: Stage; messages: Message[]; needs_time?: boolean }
+type Chat = Reply & { order_brand?: string; reminded?: boolean; case_id: number; conversation_id: string; openings?: Record<string, string>; awb: string; cursor: number }
 type ScenarioApi = <T>(path: string, body?: object) => Promise<T>
 
 const labels: Record<Stage, string> = {
   awaiting_reply: 'Waiting for a reply', awaiting_confirmation: 'Awaiting confirmation', pending: 'Verifying in TMS',
-  verified: 'Verified in TMS', failed: 'Needs staff review', stopped: 'Messages stopped', staff: 'With delivery support',
+  verified: 'Verified in TMS', failed: 'Needs staff review', stopped: 'Messages stopped', guardrails: 'Guardrails blocked', staff: 'With delivery support',
 }
 
 function MessageText({ text, payment }: { text: string; payment: boolean }) {
@@ -40,11 +51,13 @@ function suggestions(reason: Scenario['reason'], stage: Stage, needsTime?: boole
   return times.map(time => [time, time])
 }
 
-function ScenarioRun({ scenario, api, active, onBack }: { scenario: Scenario; api: ScenarioApi; active: boolean; onBack: () => void }) {
+function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id: number) => void; scenario: Scenario; api: ScenarioApi; active: boolean; onBack: () => void }) {
   const [chat, setChat] = useState<Chat | null>(null)
-  const [completed, setCompleted] = useState<{ awb: string; text: string } | null>(null)
+  const language = useChatLanguage(chat?.conversation_id)
+  const chips = quickReply(language.language, chat?.reply_language)
   const [draft, setDraft] = useState('')
   const [loading, setLoading] = useState(true)
+  const [inCall, setInCall] = useState(false)
   const [sending, setSending] = useState(false)
   const [notice, setNotice] = useState('')
   const log = useRef<HTMLDivElement>(null)
@@ -70,7 +83,7 @@ function ScenarioRun({ scenario, api, active, onBack }: { scenario: Scenario; ap
     if (active && log.current) log.current.scrollTop = log.current.scrollHeight
   }, [active, chat?.messages, loading, sending, notice])
   useEffect(() => {
-    if (!active || !chat || ['verified', 'stopped', 'failed'].includes(chat.state)) return
+    if (!active || sending || !chat || ['verified', 'stopped', 'guardrails', 'failed'].includes(chat.state)) return
     const id = chat.conversation_id
     let waiting = false
     let disposed = false
@@ -81,9 +94,9 @@ function ScenarioRun({ scenario, api, active, onBack }: { scenario: Scenario; ap
         const update = await api<Reply & { cursor: number }>(`/scenarios/${id}/updates?after=${cursor.current}`)
         if (disposed) return
         cursor.current = update.cursor
-        if (update.messages.length || update.state === 'staff' || update.state === 'stopped') {
+        if (update.messages.length || update.state !== chat.state) {
           setChat(current => current?.conversation_id === id
-            ? { ...current, state: update.state, messages: [...current.messages, ...update.messages] } : current)
+            ? { ...current, reminded: current.reminded || update.messages.some(message => message.role === 'assistant'), state: update.state, messages: [...current.messages, ...update.messages] } : current)
         }
       } catch {
         // The next refresh can recover staff replies and reminders.
@@ -92,22 +105,18 @@ function ScenarioRun({ scenario, api, active, onBack }: { scenario: Scenario; ap
       }
     }, 2000)
     return () => { disposed = true; window.clearInterval(timer) }
-  }, [active, chat?.conversation_id, chat?.state, api])
+  }, [active, sending, chat?.conversation_id, chat?.state, api])
 
-  async function send(value: string) {
+  async function send(value: string, label?: string) {
     const text = value.trim()
     if (!chat || !text || loading || sending) return
     setSending(true)
     setNotice('')
     setDraft('')
-    setChat(current => current && { ...current, messages: [...current.messages, { role: 'customer', text }] })
+    setChat(current => current && { ...current, messages: [...current.messages, { role: 'customer', text: label ?? text }] })
     try {
-      const reply = await api<Reply>(`/scenarios/${chat.conversation_id}/messages`, { text })
+      const reply = await api<Reply>(`/scenarios/${chat.conversation_id}/messages`, { text, language: label ? chips.code : language.language })
       setChat(current => current && { ...current, ...reply, messages: [...current.messages, ...reply.messages] })
-      if (reply.state === 'verified') {
-        setCompleted({ awb: chat.awb, text: reply.messages[reply.messages.length - 1]?.text || '' })
-        await loadNext()
-      }
     } catch (error) {
       const message = (error as Error).message
       if (message.endsWith('is pending verification.')) setChat(current => current && { ...current, state: 'pending' })
@@ -118,8 +127,13 @@ function ScenarioRun({ scenario, api, active, onBack }: { scenario: Scenario; ap
     }
   }
 
-  const finished = chat && ['verified', 'stopped', 'failed'].includes(chat.state)
-  const canSend = chat && !finished && !loading && !sending
+  const finished = chat && ['verified', 'stopped', 'guardrails', 'failed'].includes(chat.state)
+  function sendSuggestion(label: string, value: string) {
+    const display = value === 'yes' && chat?.state !== 'pending' ? 'Yes' : label
+    void send(value, chips.label(display))
+  }
+
+  const canSend = !inCall && chat && !finished && !loading && !sending
   const actions = chat && (scenario.id === 'stop' && !finished ? [['Send STOP', 'STOP']] : suggestions(scenario.reason, chat.state, chat.needs_time))
   return <div className="scenario-run" data-scenario={scenario.id} hidden={!active}>
     <aside className="scenario-context" aria-label="Scenario details">
@@ -128,33 +142,45 @@ function ScenarioRun({ scenario, api, active, onBack }: { scenario: Scenario; ap
         <span className="scenario-icon" aria-hidden="true">{scenario.icon}</span>
         <h2>{scenario.name}</h2><p>{scenario.hint}</p>
         {chat && <dl><div><dt>Shipment AWB</dt><dd>{chat.awb}</dd></div>
-          <div><dt>Status</dt><dd>{labels[chat.state]}</dd></div></dl>}
+          <div><dt>Status</dt><dd className={chat.state === 'guardrails' ? 'badge guardrails' : ''}>{labels[chat.state]}</dd></div></dl>}
       </div>
-      {completed && <div className="scenario-result" role="status">
-        <strong>Verified in TMS · {completed.awb}</strong><p><MessageText text={completed.text} payment={scenario.reason === 'COD_NOT_READY'} /></p>
+      {chat && (chat.state === 'stopped' || chat.state === 'guardrails') &&
+        <button className="audit-jump" onClick={() => onAudit(chat.case_id)}>View case audit ↗</button>}
+      {chat?.state === 'verified' && <div className="scenario-result" role="status">
+        <strong>Verified in TMS · {chat.awb}</strong><p>{verifiedSummary[scenario.id]}</p>
+        <button className="audit-jump" onClick={() => onAudit(chat.case_id)}>View case audit ↗</button>
       </div>}
     </aside>
     <section className="panel scenario-chat" aria-label={`${scenario.name} demo`}>
       <header className="scenario-chat-heading">
         <span className="scenario-avatar" aria-hidden="true">d</span>
         <div><h2>Dellivery Assistant</h2><small>Delivery support</small></div>
+        {chat && !loading && <ScenarioCall key={chat.conversation_id} active={active && chat.state !== 'staff'} sending={sending}
+          waiting={!chat.reminded && !notice && (chat.state === 'awaiting_reply' || chat.state === 'awaiting_confirmation')}
+          reason={scenario.reason} brand={chat.order_brand || ''}
+          language={chips.code} turn={chat.messages.length}
+          prompt={chat.messages.at(-1)?.role === 'assistant'
+            ? openingText(chat.messages.at(-1)!.text, chat.messages.length - 1, language.language, chat.openings) : ''}
+          record={body => api('/scenarios/' + chat.conversation_id + '/call', body)}
+          reply={text => send(text)} onBusy={setInCall} />}
+        <ChatLanguage {...language} disabled={inCall || sending || loading || !chat} />
       </header>
       <div className="scenario-transcript" role="log" aria-label="Conversation messages" ref={log}>
         {!!chat?.messages.length && <span className="scenario-day">Today</span>}
         {chat?.messages.map((message, index) => <div className={`scenario-message ${message.role}`} key={index}>
           {message.role !== 'customer' && <small>{message.role === 'staff' ? 'Delivery support' : 'Dellivery'}</small>}
-          <p><MessageText text={message.text}
+          <p><MessageText text={openingText(message.text, index, language.language, chat.openings)}
             payment={chat.state === 'verified' && message.role === 'assistant' && scenario.reason === 'COD_NOT_READY'} /></p>
           {message.role === 'customer' && <span className="scenario-sent" aria-hidden="true">✓✓</span>}
         </div>)}
         {sending && !loading && <span className="scenario-typing" role="status">Dellivery is replying…</span>}
         {loading && <span className="scenario-day" role="status">Finding an unused sandbox case…</span>}
         {notice && <p className="error" role="status">{notice}</p>}
-        {(!chat || finished) && !loading && <button type="button" className="scenario-next" onClick={() => void loadNext()}>Find next case ↗</button>}
+        {(!chat || finished) && !loading && !inCall && <button type="button" className="scenario-next" onClick={() => void loadNext()}>Find next case ↗</button>}
       </div>
       {chat && !finished && <footer className="scenario-composer">
         <div className="scenario-actions">{actions?.map(([label, value]) =>
-          <button type="button" key={label} disabled={!canSend} onClick={() => void send(value)}>{label}</button>)}</div>
+          <button type="button" key={label} disabled={!canSend} onClick={() => sendSuggestion(label, value)}>{chips.label(label)}</button>)}</div>
         <form onSubmit={event => { event.preventDefault(); void send(draft) }}>
           <input aria-label="Message" placeholder="Type a message…" value={draft}
             onChange={event => setDraft(event.target.value)} maxLength={600} disabled={!canSend} />
@@ -165,7 +191,7 @@ function ScenarioRun({ scenario, api, active, onBack }: { scenario: Scenario; ap
   </div>
 }
 
-export function OpsScenarios({ api, active }: { api: ScenarioApi; active: boolean }) {
+export function OpsScenarios({ api, active, onAudit }: { onAudit: (id: number) => void; api: ScenarioApi; active: boolean }) {
   const [selected, setSelected] = useState<Scenario['id'] | null>(null)
   const [opened, setOpened] = useState<Scenario['id'][]>([])
   return <div className="scenario-workspace" hidden={!active}>
@@ -182,6 +208,6 @@ export function OpsScenarios({ api, active }: { api: ScenarioApi; active: boolea
       </button>)}
     </nav>
     {scenarios.filter(scenario => opened.includes(scenario.id)).map(scenario =>
-      <ScenarioRun key={scenario.id} scenario={scenario} api={api} active={active && selected === scenario.id} onBack={() => setSelected(null)} />)}
+      <ScenarioRun onAudit={onAudit} key={scenario.id} scenario={scenario} api={api} active={active && selected === scenario.id} onBack={() => setSelected(null)} />)}
   </div>
 }

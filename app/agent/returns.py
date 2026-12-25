@@ -11,18 +11,24 @@ RETURN_STATUSES = {
     "RTO_IN_TRANSIT", "RTO_DELIVERED", "RETURNED_TO_ORIGIN",
 }
 PROMPTS = {
+    "te": "పార్సిల్‌ను తిరిగి పంపాలా? నిర్ధారించడానికి అవును అని పంపండి.",
+    "kn": "ಪಾರ್ಸೆಲ್ ಹಿಂದಿರುಗಿಸಲೇ? ದೃಢೀಕರಿಸಲು ಹೌದು ಎಂದು ಕಳುಹಿಸಿ.",
     "en": "I can send the parcel back to the sender. Do you want me to do that? Type yes to confirm.",
     "hinglish": "Parcel sender ko wapas bhej dein? Confirm karne ke liye haan likhein.",
     "hi": "क्या हम पार्सल भेजने वाले को वापस भेज दें? पुष्टि के लिए हाँ लिखें।",
     "ta": "பார்சலை அனுப்பியவருக்குத் திருப்பி அனுப்பலாமா? உறுதிப்படுத்த ஆம் என எழுதுங்கள்.",
 }
 COMPLETIONS = {
+    "te": "మీ పార్సిల్‌ను తిరిగి పంపాలని నమోదు చేశాం.",
+    "kn": "ನಿಮ್ಮ ಪಾರ್ಸೆಲ್ ಹಿಂದಿರುಗಿಸಲು ದಾಖಲಿಸಲಾಗಿದೆ.",
     "en": "Your parcel has been marked for return to the sender.",
     "hinglish": "Aapka parcel sender ko wapas bhejne ke liye mark kar diya gaya hai.",
     "hi": "आपका पार्सल भेजने वाले को वापस भेजने के लिए दर्ज कर दिया गया है।",
     "ta": "உங்கள் பார்சலை அனுப்பியவருக்குத் திருப்பி அனுப்ப பதிவு செய்துள்ளோம்.",
 }
 REQUESTS = {
+    "te": ("తిరిగి పంపండి", "పార్సిల్ తిరిగి పంపండి"),
+    "kn": ("ಹಿಂದಕ್ಕೆ ಕಳುಹಿಸಿ", "ಪಾರ್ಸೆಲ್ ಹಿಂದಕ್ಕೆ ಕಳುಹಿಸಿ"),
     "en": (
         "return parcel", "return it", "please return it", "send it back", "cancel it",
         "i d like to return it", "please cancel my order", "i do not want this parcel",

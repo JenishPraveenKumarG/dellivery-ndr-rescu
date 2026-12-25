@@ -1,13 +1,20 @@
+import { FinanceWarning } from './finance-warning'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { OpsOverview, OverviewSkeleton, type OverviewData } from './ops-overview'
 import { OpsScenarios } from './ops-scenarios'
+import { OpsBrands } from "./ops-brands"
+import { OpsCosts, type Costs } from './ops-costs'
+import { OpsAudit } from './ops-audit'
 import './ops.css'
+
+declare const __DEMO_USERNAME__: string
+declare const __DEMO_PASSWORD__: string
 
 const statuses: Record<string, string> = {
   needs_staff: 'Needs staff', staff: 'With staff', open: 'Open', reminded: 'Reminded',
   verifying: 'Verifying', resolved: 'Resolved', stopped: 'Stopped', not_contacted: 'Not contacted',
-  closed: 'Closed in TMS', sample: 'Pilot sample',
+  guardrails: 'Guardrails blocked', closed: 'Closed in TMS', sample: 'Pilot sample',
 }
 const reasons: Record<string, string> = {
   FUTURE_DELIVERY_REQUESTED: 'Later delivery requested', CUSTOMER_NOT_REACHABLE: 'Customer unreachable',
@@ -20,15 +27,19 @@ const reasonMarks: Record<string, string> = {
   ADDRESS_ISSUE: '⌖', COD_NOT_READY: '₹', CUSTOMER_REFUSED: '↶',
 }
 type Source = 'sandbox' | 'pilot'
-type Case = { id: number | null; ndr_id: string; awb: string; reason: string | null; state: string; delivery_status: string | null }
+type Case = {
+  product?: string | null
+  city?: string | null; attempt_no?: number | null; attempted_at?: string | null; handoff_at?: string | null
+  id: number | null; ndr_id: string; awb: string; reason: string | null; state: string; delivery_status: string | null }
 type Entry = { label: string; text: string; created_at: string; tone?: string; key: string }
 type Detail = Case & {
   messages: { actor: string; text: string; created_at: string }[]
   timeline: { event: string; detail: string; created_at: string }[]
-  shipment?: { brand: string | null; city: string | null; payment_mode: string | null; attempt_no: number | null }
+  shipment?: { brand: string | null; city: string | null; payment_mode: string | null; attempt_no: number | null; attempted_at?: string | null }
 }
 type Queue = {
-  cases: Case[]
+  filters: { states: Record<string, number>; reasons: Record<string, number> }
+  cases: Case[]; state_counts: Record<string,number>; metrics: {total_cases: number}; reason_counts: Record<string,number>
   page: number; page_size: number; total: number; total_pages: number
 }
 const number = new Intl.NumberFormat('en-IN')
@@ -48,7 +59,7 @@ async function api<T>(path: string, body?: object): Promise<T> {
   })
   const data = await response.json()
   if (!response.ok) {
-    const message = response.status === 404 && path === '/login' ? 'Admin sign-in is unavailable. Restart the frontend and backend.' : data.detail
+    const message = response.status === 404 && (path === '/login' || path.startsWith('/costs')) ? 'Admin route unavailable. Restart the frontend and backend to load the latest routes.' : data.detail
     throw new OpsError(response.status, message || 'Could not connect to delivery operations.')
   }
   return data
@@ -82,37 +93,95 @@ function Pager({ count, size, page, onPage, label }: {
   </div>
 }
 
-function CaseQueue({ queue, selected, choose, filters, onPage, filterKey, loading }: {
-  queue: Queue | null; selected: string | null; choose: (row: Case) => void; filters: React.ReactNode
-  onPage: (page: number) => void; filterKey: string; loading: boolean
+const attemptTime = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+function lastAttempt(value?: string | null) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(+date) ? '—' : attemptTime.format(date)
+}
+function staffWait(row: Case) {
+  if (row.state !== 'needs_staff' || !row.handoff_at) return null
+  const mins = Math.max(0, Math.floor((Date.now() - Date.parse(row.handoff_at.replace(' ', 'T') + 'Z')) / 60000))
+  if (mins < 1) return '<1m'
+  if (mins < 60) return mins + 'm'
+  return Math.floor(mins / 60) + 'h ' + mins % 60 + 'm'
+}
+
+function CaseQueue({queue, choose, filters, onPage, onSize, loading, shortcuts}: {
+  queue: Queue | null; choose: (row: Case) => void; filters: React.ReactNode; shortcuts: React.ReactNode
+  onPage: (page: number) => void; onSize: (size: number) => void; loading: boolean
 }) {
-  const list = useRef<HTMLDivElement>(null)
+  const {element, size} = useFitRows(52)
+  useEffect(() => { onSize(Math.min(50, size)) }, [size, onSize])
   const rows = queue?.cases ?? []
   const page = queue?.page ?? 1
   const total = queue?.total ?? 0
-  const size = queue?.page_size ?? 50
-  useEffect(() => { if (list.current) list.current.scrollTop = 0 }, [page, filterKey])
-  return <section className="panel case-list" aria-label="Delivery queue">
-    <div className="panel-heading"><h2>Case queue</h2><span className="count">{number.format(total)}</span></div>
-    {filters}
-    <div className="case-cards queue-scroll" ref={list} aria-busy={loading}>
-      {rows.map(row =>
-        <button key={row.ndr_id} type="button" className={`case-card ${selected === row.ndr_id ? 'selected' : ''}`}
-          aria-pressed={selected === row.ndr_id} onClick={() => choose(row)}>
-          <span className={`case-mark ${row.reason || ''}`} aria-hidden="true">{reasonMarks[row.reason || ''] || '·'}</span>
-          <div className="case-name"><strong>{row.awb}</strong><small>{reasons[row.reason || 'UNKNOWN'] || row.reason}</small></div>
-          <Badge state={row.state} />
-        </button>)}
-      {!rows.length && <p className="empty">{loading ? 'Loading cases…' : 'No cases match these filters.'}</p>}
-    </div>
-    <footer className="pager" aria-label="Case pages">
-      <span>{total ? `${number.format((page - 1) * size + 1)}–${number.format(Math.min(page * size, total))} of ${number.format(total)}` : '0 results'}</span>
-      <div><span className="page-number">Page {page} / {queue?.total_pages ?? 1}</span>
-        <button type="button" className="quiet" aria-label="Previous case page" disabled={loading || page <= 1} onClick={() => onPage(page - 1)}>‹</button>
-        <button type="button" className="quiet" aria-label="Next case page" disabled={loading || page >= (queue?.total_pages ?? 1)} onClick={() => onPage(page + 1)}>›</button>
+  const offset = (page - 1) * (queue?.page_size ?? size)
+  return <div className="dispatch">
+    {shortcuts}
+    <section className="panel dispatch-panel" aria-label="Delivery queue">
+      {filters}
+      <div className="dispatch-columns dispatch-head" aria-hidden="true">
+        <span>Shipment / AWB</span><span>City</span><span>Failure reason</span><span>Attempt</span>
+        <span>Last attempt · IST</span><span>Status</span><span>Action</span>
       </div>
-    </footer>
-  </section>
+      <div className="dispatch-rows" ref={element} aria-busy={loading}
+        style={{gridTemplateRows: 'repeat(' + Math.min(50,size) + ',minmax(0,1fr))'}}>
+        {rows.map(row => {
+          const wait = staffWait(row)
+          const label = reasons[row.reason || 'UNKNOWN'] || row.reason
+          return <button key={row.ndr_id} className="dispatch-columns dispatch-row" type="button"
+            aria-label={'Open ' + row.awb + ', ' + (row.product ? row.product + ', ' : '') + label + ', ' + statuses[row.state]}
+            onClick={() => choose(row)}>
+            <span className="dispatch-awb"><strong>{row.awb}</strong><small title={row.product || row.ndr_id}>{row.product || row.ndr_id}</small></span>
+            <span className="dispatch-city">{row.city || '—'}</span>
+            <span className="dispatch-reason"><i className={'case-mark ' + row.reason}>{reasonMarks[row.reason || ''] || '·'}</i>{label}</span>
+            <span className="dispatch-attempt">{row.attempt_no == null ? '—' : '#' + row.attempt_no}</span>
+            <span className="dispatch-time">{lastAttempt(row.attempted_at)}</span>
+            <span className="dispatch-state"><Badge state={row.state}/>{wait && <small>Waiting {wait}</small>}</span>
+            <span className="dispatch-link">{row.state === 'needs_staff' ? 'Review' : row.state === 'staff' ? 'Reply' : 'Open'} <b>›</b></span>
+          </button>
+        })}
+        {!rows.length && <p className="empty">{loading ? 'Loading cases…' : 'No cases match these filters.'}</p>}
+      </div>
+      <footer className="pager">
+        <span>{total ? number.format(offset + 1) + '–' + number.format(offset + rows.length) + ' of ' + number.format(total) : '0 cases'}</span>
+        <div>
+          <button className="quiet" aria-label="Previous case page" disabled={loading || page <= 1} onClick={() => onPage(page - 1)}>‹</button>
+          <select aria-label="Jump to case page" value={page} disabled={loading || !total} onChange={e => onPage(Number(e.target.value))}>
+            {Array.from({length:queue?.total_pages || 1},(_,i) => <option key={i} value={i+1}>Page {i+1} of {queue?.total_pages || 1}</option>)}
+          </select>
+          <button className="quiet" aria-label="Next case page" disabled={loading || page >= (queue?.total_pages ?? 1)} onClick={() => onPage(page + 1)}>›</button>
+        </div>
+      </footer>
+    </section>
+  </div>
+}
+
+function CaseDrawer({close, children}: {close: () => void; children: React.ReactNode}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const modal = ref.current!
+    modal.showModal()
+    return () => modal.close()
+  }, [])
+  return <dialog ref={ref} className="dispatch-drawer" aria-label="Shipment workspace" onCancel={close}
+    onClick={event => { if (event.target === ref.current) close() }}>{children}</dialog>
+}
+
+function ShipmentFacts({detail}: {detail: Detail}) {
+  const shipment = detail.shipment
+  return <dl className="shipment-facts">
+    {detail.product ? <div className="shipment-products"><dt>Order contents</dt><dd>{detail.product}</dd></div>
+      : <div><dt>Brand</dt><dd>{shipment?.brand || '—'}</dd></div>}
+    <div><dt>City</dt><dd>{shipment?.city || '—'}</dd></div>
+    <div><dt>Payment</dt><dd>{shipment?.payment_mode || '—'}</dd></div>
+    <div><dt>Attempt</dt><dd>{shipment?.attempt_no ?? '—'}</dd></div>
+    <div><dt>Last attempt · IST</dt><dd>{lastAttempt(detail.attempted_at || shipment?.attempted_at)}</dd></div>
+    <div><dt>Case ID</dt><dd>{detail.ndr_id}</dd></div>
+  </dl>
 }
 
 function Badge({ state }: { state: string }) {
@@ -146,12 +215,17 @@ function CaseDetail({ detail, close, busy, onAction }: {
         <button className="quiet close-case" onClick={close} aria-label="Close case">×</button>
       </div>
     </header>
+    <ShipmentFacts detail={detail}/>
     <div className="case-actions">
-      {!['staff', 'resolved', 'verifying', 'stopped'].includes(detail.state) &&
+      {['open', 'needs_staff', 'reminded'].includes(detail.state) &&
         <button disabled={busy} onClick={() => void onAction('takeover')}>Take over</button>}
       <button className="secondary" disabled={busy} onClick={() => void onAction('check-delivery')}>Check delivery</button>
       {detail.delivery_status && <span className="delivery-label">{detail.delivery_status.replace(/_/g, ' ')}</span>}
     </div>
+    <p className="dispatch-help">{detail.state === 'staff' ? 'You control this conversation. Automated replies are paused.'
+      : detail.state === 'needs_staff' ? 'Take over to respond to the customer. The assistant is paused.'
+      : detail.state === 'verifying' ? 'Waiting for delivery system verification.'
+      : ['open','reminded'].includes(detail.state) ? 'Taking over pauses automated replies and reminders.' : 'This conversation is read only.'}</p>
     <nav className="detail-tabs" aria-label="Case views">
       <button type="button" aria-pressed={tab === 'messages'} onClick={() => { setTab('messages'); setPage(0) }}>Conversation</button>
       <button type="button" aria-pressed={tab === 'timeline'} onClick={() => { setTab('timeline'); setPage(0) }}>Timeline</button>
@@ -183,12 +257,10 @@ function CaseDetail({ detail, close, busy, onAction }: {
   </section>
 }
 
-function ShipmentDetail({ detail, close }: { detail: Detail; close: () => void }) {
-  const shipment = detail.shipment
-  const fields = [
-    ['Brand', shipment?.brand], ['City', shipment?.city],
-    ['Payment mode', shipment?.payment_mode], ['Delivery attempt', shipment?.attempt_no],
-  ]
+function ShipmentDetail({detail, close, busy, start}: {
+  detail: Detail; close: () => void; busy: boolean; start: () => Promise<boolean>
+}) {
+  const [confirm, setConfirm] = useState(false)
   return <section className="panel detail shipment-preview" aria-label="Shipment details">
     <header className="detail-heading">
       <div className="detail-identity">
@@ -198,16 +270,146 @@ function ShipmentDetail({ detail, close }: { detail: Detail; close: () => void }
       <div className="detail-status"><Badge state={detail.state} />
         <button type="button" className="quiet close-case" onClick={close} aria-label="Close case">×</button></div>
     </header>
-    <dl>{fields.filter(([, value]) => value != null).map(([label, value]) =>
-      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    <p>{detail.state === 'sample' ? 'Pilot sample. No live conversation or shipment actions.' : 'No customer conversation has started for this case.'}</p>
+    <ShipmentFacts detail={detail}/>
+    <div className="dispatch-intro">
+      <h3>{detail.state === 'sample' ? 'Pilot sample' : detail.state === 'closed' ? 'Shipment closed' : 'Start a conversation'}</h3>
+      {detail.state === 'not_contacted' ? <>
+        <p>The assistant will open a sandbox chat about this delivery. The customer can then reply in the chat.</p>
+        {confirm ? <div className="dispatch-confirm">
+          <strong>Start a chat for {detail.awb}?</strong>
+          <p>This sends the opening message and starts the reminder timer.</p>
+          <button disabled={busy} onClick={() => void start()}>{busy ? 'Checking eligibility…' : 'Confirm and start'}</button>
+          <button className="quiet" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
+        </div> : <button onClick={() => setConfirm(true)}>Start sandbox chat</button>}
+      </> : <p>{detail.state === 'sample' ? 'Read-only sample. Live actions are disabled.' : 'No further outreach is available.'}</p>}
+    </div>
   </section>
+}
+
+function SignInScreen({ signedIn, busy, error, onLogin }: {
+  signedIn: boolean | null; busy: boolean; error: string
+  onLogin: (username: string, password: string) => Promise<void>
+}) {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [copied, setCopied] = useState<'user' | 'pass' | null>(null)
+  const demoDialog = useRef<HTMLDialogElement>(null)
+  const demoUser = typeof __DEMO_USERNAME__ === 'string' && __DEMO_USERNAME__ ? __DEMO_USERNAME__ : 'admin'
+  const demoPass = typeof __DEMO_PASSWORD__ === 'string' ? __DEMO_PASSWORD__ : ''
+
+  async function copyValue(value: string, field: 'user' | 'pass') {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(field)
+      window.setTimeout(() => setCopied(current => (current === field ? null : current)), 1600)
+    } catch {
+      // Clipboard may be unavailable outside secure contexts.
+    }
+  }
+
+  return <main className="signin-shell">
+    <aside className="signin-brand">
+      <a className="brand" href="/"><span className="brand-symbol" aria-hidden="true">d</span>dellivery<span className="brand-dot">.</span></a>
+      <div className="brand-graphic" aria-hidden="true"><span /><span /><span /></div>
+    </aside>
+    <section className="signin">
+      <a className="sign-back" href="/">‹ Back to home</a>
+      <h1>Admin sign-in</h1>
+      <p>Manage failed deliveries and customer conversations.</p>
+      <div className="signin-demo-bar">
+        <div>
+          <strong>Hackathon judge or reviewer?</strong>
+          <span>View demo credentials &amp; auth architecture</span>
+        </div>
+        <button type="button" className="secondary demo-open-btn" onClick={() => demoDialog.current?.showModal()}>
+          Click here
+        </button>
+      </div>
+      <form onSubmit={async event => {
+        event.preventDefault()
+        await onLogin(username.trim(), password)
+      }}>
+        <label htmlFor="username">Username</label>
+        <input id="username" name="username" autoComplete="username" maxLength={80}
+          value={username} onChange={event => setUsername(event.target.value)} required />
+        <label htmlFor="password">Password</label>
+        <input id="password" name="password" type="password" autoComplete="current-password" maxLength={256}
+          value={password} onChange={event => setPassword(event.target.value)} required />
+        {error && <p role="alert" className="error">{error}</p>}
+        <button type="submit" disabled={busy || signedIn === null}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      </form>
+      <footer className="workspace-copyright">© 2026 Dellivery</footer>
+    </section>
+
+    <dialog ref={demoDialog} className="demo-dialog" aria-labelledby="demo-dialog-title"
+      onClick={event => { if (event.target === demoDialog.current) demoDialog.current?.close() }}>
+      <div className="demo-dialog-head">
+        <div>
+          <span className="demo-pill">Sandbox Access</span>
+          <h2 id="demo-dialog-title">Demo Admin Login</h2>
+        </div>
+        <button type="button" className="quiet close-case" aria-label="Close demo credentials"
+          onClick={() => demoDialog.current?.close()}>×</button>
+      </div>
+
+      {demoPass ? <div className="demo-cred-list">
+        <div className="demo-cred-row">
+          <div><span>Username</span><code>{demoUser}</code></div>
+          <button type="button" className="secondary" onClick={() => void copyValue(demoUser, 'user')}>
+            {copied === 'user' ? 'Copied ✓' : 'Copy'}
+          </button>
+        </div>
+        <div className="demo-cred-row">
+          <div><span>Password</span><code>{demoPass}</code></div>
+          <button type="button" className="secondary" onClick={() => void copyValue(demoPass, 'pass')}>
+            {copied === 'pass' ? 'Copied ✓' : 'Copy'}
+          </button>
+        </div>
+        <div className="demo-dialog-actions">
+          <button type="button" className="demo-fill-btn" onClick={() => {
+            setUsername(demoUser)
+            setPassword(demoPass)
+            demoDialog.current?.close()
+          }}>Auto-fill credentials →</button>
+        </div>
+      </div> : <p className="demo-missing">Set <code>OPS_ADMIN_PASSWORD</code> in <code>.env.local</code> or use submission creds.</p>}
+
+      <aside className="demo-security-note" aria-label="Security architecture note">
+        <div className="demo-sec-head">
+          <span className="demo-sec-badge">Security Note</span>
+          <span>Sandbox-only credentials</span>
+        </div>
+        <ul>
+          <li><strong>Why here:</strong> Zero-friction access for hackathon judging.</li>
+          <li><strong>Production:</strong> OAuth 2.0 / OIDC SSO + short-lived JWTs &amp; RBAC.</li>
+          <li><strong>Active now:</strong> <code>HttpOnly</code> / <code>SameSite=Strict</code> cookies, SHA-256 sessions &amp; <code>compare_digest</code>.</li>
+        </ul>
+      </aside>
+    </dialog>
+  </main>
 }
 
 function Ops() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null)
-  const [view, setView] = useState<'overview' | 'queue' | 'scenarios'>('overview')
+  const [view, setView] = useState<'overview' | 'queue' | 'scenarios' | 'costs' | 'audit' | 'brands'>('overview')
   const [source, setSource] = useState<Source>('sandbox')
+  const [auditCase, setAuditCase] = useState<number | null>(null)
+  function showAudit(id: number | null) {
+    setError('')
+    close()
+    setAuditCase(id)
+    setView('audit')
+  }
+  function showCosts() {
+    setError('')
+    close()
+    setCosts(null)
+    setConversation(null)
+    setView('costs')
+    setReload(n => n + 1)
+  }
+  const [costs, setCosts] = useState<Costs | null>(null)
+  const [conversation, setConversation] = useState<number | null>(null)
   const [overview, setOverview] = useState<OverviewData | null>(null)
   const [queueResult, setQueueResult] = useState<{ key: string; data: Queue } | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -216,23 +418,43 @@ function Ops() {
   const [reason, setReason] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
+  const [capacity, setCapacity] = useState(10)
+  const [notice, setNotice] = useState('')
+  const resizeQueue = React.useCallback((next: number) => {
+    setPage(old => Math.floor((old - 1) * capacity / next) + 1)
+    setCapacity(next)
+  }, [capacity])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
 
   const filterKey = new URLSearchParams({ source, state, reason, search }).toString()
-  const queryKey = `${filterKey}&page=${page}`
+  const queryKey = `${filterKey}&page=${page}&page_size=${capacity}`
   const queue = queueResult?.key === queryKey ? queueResult.data : null
+  const options = queueResult?.data.filters
+  const counts = queueResult?.data.state_counts ?? {}
+  const priorities = ['needs_staff','staff','verifying','not_contacted','open','reminded','guardrails','stopped','resolved','closed']
+    .filter(key => counts[key]).slice(0,4)
+  const byReason = priorities.length < 2
+  const shortcuts = byReason ? Object.keys(queueResult?.data.reason_counts ?? {}) : priorities
+  function filterOptions(values: Record<string, number> | undefined, labels: Record<string, string>) {
+    return Object.entries(values ?? {}).sort(([a], [b]) => (labels[a] || a).localeCompare(labels[b] || b))
+      .map(([key, total]) => <option key={key} value={key}>{labels[key] || key} ({number.format(total)})</option>)
+  }
 
   useEffect(() => {
-    if (signedIn === false || view === 'scenarios') return
+    if (signedIn === false || view === 'brands' || view === 'scenarios' || view === 'audit') return
     let active = true
     let loading = false
     async function update() {
       if (loading) return
       loading = true
       try {
-        if (view === 'overview') {
+        if (view === 'costs') {
+          const filter = conversation === null ? '' : '&conversation=' + conversation
+          const next = await api<Costs>('/costs?page=1' + filter)
+          if (active) setCosts(next)
+        } else if (view === 'overview') {
           const next = await api<OverviewData>(`/overview?source=${source}`)
           if (active) setOverview(next)
         } else {
@@ -240,13 +462,18 @@ function Ops() {
             api<Queue>(`/cases?${queryKey}`),
             selected === null ? null : api<Detail>(`/shipment?${new URLSearchParams({ source, ndr_id: selected })}`),
           ])
-          if (active) { setQueueResult({ key: queryKey, data: next }); setDetail(current) }
+          if (active) {
+            setQueueResult({ key: queryKey, data: next })
+            setDetail(current)
+            if (state && !next.filters.states[state]) { setState(''); setPage(1) }
+            if (reason && !next.filters.reasons[reason]) { setReason(''); setPage(1) }
+          }
         }
         if (active) setSignedIn(true)
       } catch (error) {
         if (!active) return
         if (error instanceof OpsError && error.status === 401) {
-          setSignedIn(false); setOverview(null); setQueueResult(null); setDetail(null); setSelected(null)
+          setSignedIn(false); setCosts(null); setOverview(null); setQueueResult(null); setDetail(null); setSelected(null)
         } else {
           if (signedIn === null) setSignedIn(false)
           setError((error as Error).message)
@@ -258,7 +485,7 @@ function Ops() {
     void update()
     const timer = window.setInterval(update, 5000)
     return () => { active = false; window.clearInterval(timer) }
-  }, [signedIn, view, source, queryKey, selected, reload])
+  }, [signedIn, view, source, queryKey, selected, reload, conversation])
 
   async function action(path: string, body = {}) {
     if (busy) return false
@@ -276,41 +503,28 @@ function Ops() {
     }
   }
 
-  function close() { setSelected(null); setDetail(null) }
+  function close() { setSelected(null); setDetail(null); setNotice('') }
+
+  async function caseAction(path: string, body: object | undefined, success: string) {
+    setNotice('')
+    if (!await action(path, body)) return false
+    setNotice(success)
+    return true
+  }
 
   function openQueue(filter: { reason?: string; state?: string; ndrId?: string } = {}) {
     setReason(filter.reason || ''); setState(filter.state || ''); setSearch(''); setPage(1)
     setError(''); setDetail(null); setSelected(filter.ndrId || null); setView('queue')
   }
 
-  if (signedIn !== true) return <main className="signin-shell">
-    <aside className="signin-brand">
-      <a className="brand" href="/"><span className="brand-symbol" aria-hidden="true">d</span>dellivery<span className="brand-dot">.</span></a>
-      <div className="brand-graphic" aria-hidden="true"><span /><span /><span /></div>
-    </aside>
-    <section className="signin">
-      <a className="sign-back" href="/">‹ Choose workspace</a>
-      <h1>Admin sign-in</h1>
-      <p>Manage failed deliveries and customer conversations.</p>
-      <form onSubmit={async event => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        if (await action('/login', { username: String(form.get('username')).trim(), password: form.get('password') })) {
-          setView('overview'); setSignedIn(true)
-        }
-      }}>
-        <label htmlFor="username">Username</label>
-        <input id="username" name="username" autoComplete="username" maxLength={80} required />
-        <label htmlFor="password">Password</label>
-        <input id="password" name="password" type="password" autoComplete="current-password" maxLength={256} required />
-        {error && <p role="alert" className="error">{error}</p>}
-        <button type="submit" disabled={busy || signedIn === null}>{busy ? 'Signing in…' : 'Sign in'}</button>
-      </form>
-      <footer className="workspace-copyright">© 2026 Dellivery</footer>
-    </section>
-  </main>
+  if (signedIn !== true) return <SignInScreen signedIn={signedIn} busy={busy} error={error}
+    onLogin={async (username, password) => {
+      if (await action('/login', { username, password })) {
+        setView('overview'); setSignedIn(true)
+      }
+    }} />
 
-  return <div className={`workspace ${view === 'queue' && selected !== null ? 'case-open' : ''}`}>
+  return <div className="workspace">
     <aside className="sidebar">
       <a className="brand" href="/" aria-label="Dellivery home"><span className="brand-symbol" aria-hidden="true">d</span><span className="brand-name">dellivery<span className="brand-dot">.</span></span></a>
       <nav aria-label="Workspace navigation">
@@ -320,63 +534,98 @@ function Ops() {
           aria-label="Case queue" onClick={() => { if (view !== 'queue') openQueue() }}><span className="nav-icon nav-queue" aria-hidden="true" /><span>Case queue</span></button>
         <button type="button" className={view === 'scenarios' ? 'active' : ''} aria-current={view === 'scenarios' ? 'page' : undefined}
           aria-label="Scenarios" onClick={() => { setError(''); close(); setView('scenarios') }}><span className="nav-icon nav-chat" aria-hidden="true" /><span>Scenarios</span></button>
+        <button type="button" className={view === 'audit' ? 'active' : ''} aria-current={view === 'audit' ? 'page' : undefined}
+          aria-label="Case audit" onClick={() => showAudit(null)}><span className="nav-icon nav-audit" aria-hidden="true"/><span>Case audit</span></button>
+        <button type="button" className={view === 'costs' ? 'active' : ''} aria-current={view === 'costs' ? 'page' : undefined}
+          aria-label="Costs & usage" onClick={showCosts}><span aria-hidden="true">₹</span><span>Costs &amp; usage</span></button>
+        <button type="button" className={view === 'brands' ? 'active' : ''} aria-current={view === 'brands' ? 'page' : undefined}
+          onClick={() => { setError(''); close(); setView('brands') }}><span aria-hidden="true">⚙</span><span>Brand rules</span></button>
       </nav>
       <div className="profile">
         <span className="profile-mark" aria-hidden="true">A</span>
         <div><strong>Admin</strong><small>Delivery operations</small></div>
         <button className="quiet" type="button" disabled={busy} onClick={async () => {
-          if (await action('/logout')) { setSignedIn(false); setOverview(null); setQueueResult(null); close() }
+          if (await action('/logout')) { setSignedIn(false); setCosts(null); setOverview(null); setQueueResult(null); close() }
         }}>Sign out</button>
       </div>
     </aside>
-    <main className={`board ${view === 'overview' ? 'overview-board' : ''}`}>
+    <main className={`board ${view === 'overview' ? 'overview-board' : view === 'costs' ? 'cost-board' : ''}`}>
       <header className="board-heading">
-        <div><h1>{view === 'overview' ? 'Operations overview' : view === 'scenarios' ? 'Demo scenarios' : 'Failed deliveries'}</h1></div>
+        <div><h1>{view === 'brands' ? 'Brand rules' : view === 'audit' ? 'Case audit' : view === 'costs' ? 'Costs & usage' : view === 'overview' ? 'Operations overview' : view === 'scenarios' ? 'Demo scenarios' : 'Case queue'}</h1></div>
         <div className="board-actions">
-          {view === 'scenarios' ? <span className="badge verifying">Live sandbox</span> : <select aria-label="Case data source" value={source} onChange={event => {
+          {view === 'brands' ? null : view === 'audit' ? <span className="audit-live">Live sandbox</span> : view === 'costs' ? <span className="badge verifying">Live sandbox · All time</span> : view === 'scenarios' ? <span className="badge verifying">Live sandbox</span> : <select aria-label="Case data source" value={source} onChange={event => {
             setSource(event.target.value as Source); setOverview(null); setQueueResult(null)
             setReason(''); setState(''); setSearch(''); setPage(1); setError(''); close()
           }}>
             <option value="sandbox">Live sandbox</option><option value="pilot">Pilot dataset</option>
           </select>}
+          {view === 'overview' && overview?.ai_usage && <FinanceWarning usage={overview.ai_usage}/>}
           {view === 'overview' && <button type="button" onClick={() => openQueue()}>Open case queue <span aria-hidden="true">↗</span></button>}
         </div>
       </header>
-      {error && <p role="alert" className="error">{error}</p>}
+      {error && !(view === 'queue' && selected !== null) && <p role="alert" className="error">{error}</p>}
+      {view === 'brands' && <OpsBrands api={api} />}
+      {view === 'costs' && (costs || !error) && <OpsCosts data={costs} conversation={conversation}
+        loadPage={(page, id) => api<Costs>('/costs?page=' + page + (id === null ? '' : '&conversation=' + id))}
+        save={async body => { await api('/costs/rates', body); setReload(n => n + 1) }}
+        select={id => {
+          if (conversation !== id) { setCosts(null); setConversation(id) }
+        }}
+        />}
       {view === 'overview' ? (overview
         ? <OpsOverview key={source} overview={overview} pilot={source === 'pilot'} reasons={reasons} statuses={statuses}
-          openQueue={openQueue} retrySync={() => void action('/sync')} busy={busy} />
+          showCosts={showCosts} openQueue={openQueue} retrySync={() => void action('/sync')} busy={busy} />
         : !error && <OverviewSkeleton />)
-        : view === 'queue' && <div className="queue-layout">
-          <CaseQueue queue={queue} selected={selected} filterKey={filterKey} loading={!queue && !error}
-            onPage={setPage} choose={row => {
-              if (selected !== row.ndr_id) { setDetail(null); setSelected(row.ndr_id); setError('') }
+        : view === 'queue' && <>
+          <CaseQueue queue={queue} loading={!queue && !error}
+            onPage={setPage} onSize={resizeQueue} choose={row => {
+              setNotice(''); setDetail(null); setSelected(row.ndr_id); setError('')
             }}
+            shortcuts={<nav className="dispatch-shortcuts" aria-label="Quick filters">
+              <button aria-pressed={!state && !reason && !search} onClick={() => openQueue()}>
+                <span>All cases</span><b>{number.format(queueResult?.data.metrics.total_cases ?? 0)}</b>
+              </button>
+              {shortcuts.map(key => <button key={key} className={key}
+                aria-pressed={byReason ? key === reason : key === state}
+                onClick={() => openQueue(byReason ? {reason: key === reason ? '' : key} : {state: key === state ? '' : key})}>
+                <span>{byReason ? reasons[key] || key : statuses[key] || key}</span>
+                <b>{number.format((byReason ? queueResult?.data.reason_counts[key] : counts[key]) || 0)}</b>
+              </button>)}
+            </nav>}
             filters={<div className="filters">
-              <input aria-label="Search AWB or case ID" placeholder="Search AWB or case ID" value={search} onChange={event => {
+              <input aria-label="Search AWB, case ID or product" placeholder="Search AWB, case ID or product" value={search} onChange={event => {
                 setSearch(event.target.value); setPage(1)
               }} />
               {source === 'sandbox' && <select aria-label="Filter by status" value={state} onChange={event => {
                 setState(event.target.value); setPage(1)
               }}>
-                <option value="">All statuses</option>{Object.entries(statuses).filter(([key]) => key !== 'sample').map(([key, label]) =>
-                  <option key={key} value={key}>{label}</option>)}
+                <option value="">All statuses</option>{filterOptions(options?.states, statuses)}
               </select>}
               <select aria-label="Filter by reason" value={reason} onChange={event => {
                 setReason(event.target.value); setPage(1)
               }}>
-                <option value="">All reasons</option>{Object.entries(reasons).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                <option value="">All reasons</option>{filterOptions(options?.reasons, reasons)}
               </select>
+              {(state || reason || search) && <button type="button" className="quiet clear-queue" onClick={() => {
+                setReason(''); setState(''); setSearch(''); setPage(1)
+              }}>Clear</button>}
             </div>} />
-          {detail ? (detail.id === null ? <ShipmentDetail detail={detail} close={close} />
-            : <CaseDetail key={detail.ndr_id} detail={detail} close={close} busy={busy}
-              onAction={(name, body) => action(`/cases/${detail.id}/${name}`, body)} />)
-            : <section className="panel detail-placeholder">
-              <h2>{selected === null ? 'Select a case' : error ? 'Case unavailable' : 'Loading case…'}</h2>
-              {selected === null ? <p>Open a shipment to see its details.</p> : <button className="quiet" onClick={close}>Back to queue</button>}
-            </section>}
-        </div>}
-      <OpsScenarios api={api} active={view === 'scenarios'} />
+          {selected !== null && <CaseDrawer close={close}>
+            {error && <p role="alert" className="error">{error}</p>}
+            {notice && <p role="status" className="dispatch-notice">{notice}</p>}
+            {detail ? (detail.id === null
+              ? <ShipmentDetail detail={detail} close={close} busy={busy}
+                  start={() => caseAction('/shipment/start', {ndr_id: detail.ndr_id}, 'Sandbox chat started. The assistant sent the opening message.')} />
+              : <CaseDetail key={detail.ndr_id} detail={detail} close={close} busy={busy}
+                  onAction={(name, body) => caseAction('/cases/' + detail.id + '/' + name, body,
+                    name === 'takeover' ? 'Assistant paused. You can now reply.' : name === 'messages' ? 'Staff reply sent.' : 'Shipment status refreshed.')} />)
+              : <div className="detail-placeholder"><h2>{error ? 'Case unavailable' : 'Opening case…'}</h2>
+                <button className="quiet" onClick={close}>Back to queue</button></div>}
+          </CaseDrawer>}
+        </>}
+      {view === 'audit' && <OpsAudit key={auditCase ?? 'all'} api={api} initial={auditCase} reasons={reasons}
+        expired={() => setSignedIn(false)} costs={id => { showCosts(); setConversation(id) }}/>}
+      <OpsScenarios onAudit={showAudit} api={api} active={view === 'scenarios'} />
       <footer className="workspace-copyright">© 2026 Dellivery</footer>
     </main>
   </div>

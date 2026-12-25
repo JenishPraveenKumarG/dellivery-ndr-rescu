@@ -31,7 +31,7 @@ class DialogueTest(unittest.TestCase):
                 fields = {"intent": intent, "language": "en", "day_offset": None, "slot": None,
                           "unclear": True, "time_preference": None}
             elif content["state"] == "stopped":
-                fields = {"reply": "I understand. [DETAILS]"}
+                self.fail("Opt-out already has a verified reply")
             else:
                 fields = {"reply": "What day and time would suit you for another delivery attempt?"}
             return httpx.Response(200, request=httpx.Request("POST", url), json={
@@ -56,7 +56,7 @@ class DialogueTest(unittest.TestCase):
             self.assertEqual(reply.status_code, 200)
             self.assertIn("We’ll stop sending messages", reply.json()["messages"][0]["text"])
             self.assertEqual(client.post(path, json={"text": "tomorrow evening"}).json(), {"messages": []})
-            self.assertEqual(len(requests), 4)
+            self.assertEqual(len(requests), 3)
             self.assertIn("stop messaging", requests[2]["words"])
             for private in ("302", "rose", "lane", "9876543210", "AWB-1", "tenant-key"):
                 self.assertNotIn(private, json.dumps(requests))
@@ -70,11 +70,9 @@ class DialogueTest(unittest.TestCase):
 
         def respond(url, **kwargs):
             content = json.loads(kwargs["json"]["contents"][0]["parts"][0]["text"])
-            if "response" in content:
-                fields = {"reply": "Got it. [DETAILS]"}
-            else:
-                fields = {"intent": "other", "language": "en", "day_offset": 1, "slot": "afternoon",
-                          "unclear": False, "time_preference": None}
+            self.assertNotIn("response", content)
+            fields = {"intent": "other", "language": "en", "day_offset": 1, "slot": "afternoon",
+                      "unclear": False, "time_preference": None}
             return httpx.Response(200, json={"candidates": [{"finishReason": "STOP", "content": {
                 "parts": [{"text": json.dumps(fields)}],
             }}]})
@@ -97,6 +95,75 @@ class DialogueTest(unittest.TestCase):
             self.assertIn("Shall I book 2026-12-25 (afternoon)?", proposal)
             write.assert_not_called()
             confirmed = client.post(path, json={"text": "yes"}).json()["messages"][0]["text"]
-            self.assertEqual(confirmed, "Got it. Your delivery is booked for 2026-12-25 (afternoon).")
+            self.assertEqual(confirmed, "Your delivery is booked for 2026-12-25 (afternoon).")
             self.assertEqual(client.post(path, json={"text": "yes"}).json()["messages"][0]["text"], confirmed)
             write.assert_called_once()
+
+    def test_sunday_alternatives_require_unambiguous_date_then_slot_then_confirmation(self):
+        event = {"awb": "TEST", "ndr_id": "TEST-NDR", "reason_code": "FUTURE_DELIVERY_REQUESTED"}
+        shipment = {"awb": "TEST", "status": "NDR"}
+        settings = {"ENABLE_EVAL_API": "1", "TMS_BASE_URL": "https://invalid.example", "GEMINI_API_KEY": "fake"}
+
+        def respond(url, **kwargs):
+            content = json.loads(kwargs["json"]["contents"][0]["parts"][0]["text"])
+            if "response" in content:
+                fields = {"reply": "[REQUEST] is a Sunday. We don't deliver on Sundays. Would [A] or [B] work?"}
+            else:
+                offset = {"day after tomorrow": 2, "monday": 3, "tomorrow": 1}.get(content["schedule"])
+                if content["words"] == "monday":
+                    self.assertEqual(content["offered_dates"], ["2026-12-26", "2026-12-28"])
+                if content["schedule"] == "परसों":
+                    offset = 2
+                if content["schedule"] == "सोमवार":
+                    offset = 3
+                slot = {"evening": "evening", "दोपहर": "afternoon"}.get(content["schedule"])
+                fields = {"intent": "confirm" if content["words"] == "yes" else "other",
+                          "language": "en", "day_offset": offset, "slot": slot,
+                          "unclear": offset is None and not slot, "time_preference": None}
+            return httpx.Response(200, json={"candidates": [{"finishReason": "STOP", "content": {
+                "parts": [{"text": json.dumps(fields)}],
+            }}]})
+
+        with TemporaryDirectory() as directory, patch.object(TmsClient, "iter_ndrs", side_effect=lambda **query: iter([event])), patch.object(
+            TmsClient, "shipment", side_effect=lambda awb: shipment.copy(),
+        ), patch.object(TmsClient, "book") as write, patch(
+            "app.agent.parser.today_in_india", return_value=date(2026, 12, 25),
+        ) as today, patch("app.agent.llm.httpx.post", side_effect=respond):
+            client = TestClient(create_app(settings, db_path=Path(directory) / "test.sqlite3"))
+            base = "/api/eval/conversations"
+            opened = client.post(base, json={"awb": "TEST", "tms_api_key": "tenant-key"}).json()
+            path = f"{base}/{opened['conversation_id']}/messages"
+
+            def reply(text):
+                return client.post(path, json={"text": text}).json()["messages"][0]["text"]
+
+            question = reply("day after tomorrow is fine for me")
+            self.assertEqual(question, "The day after tomorrow is a Sunday. We don't deliver on Sundays. "
+                             "Would Saturday, 26 December or Monday, 28 December work better for you?")
+            self.assertIn("Monday, 28 December", question)
+            dated = reply("27 December")
+            self.assertTrue(dated.startswith("27 December falls on a Sunday."))
+            self.assertEqual(reply("yes"), dated)
+            self.assertEqual(reply("Monday"), "For 2026-12-28, would you prefer morning, afternoon, or evening?")
+            self.assertEqual(reply("evening"), "Shall I book 2026-12-28 (evening)? Type yes to confirm.")
+            hindi = reply("1. परसों डिलीवरी कर दीजिए।")
+            self.assertIn("रविवार", hindi)
+            self.assertIn("2026-12-26", hindi)
+            self.assertIn("2026-12-28", hindi)
+            afternoon = reply("3. दोपहर में।")
+            self.assertIn("दोपहर", afternoon)
+            self.assertNotIn("रविवार", afternoon)
+            self.assertIn("2026-12-26 या 2026-12-28", afternoon)
+            proposal = reply("2. सोमवार ठीक है।")
+            self.assertIn("2026-12-28", proposal)
+            self.assertIn("दोपहर", proposal)
+            self.assertIn("पुष्टि", proposal)
+            write.assert_not_called()
+            today.return_value = date(2026, 12, 26)
+            question = reply("tomorrow")
+            self.assertTrue(question.startswith("Tomorrow is a Sunday."))
+            self.assertNotIn("Saturday", question)
+            self.assertIn("Monday, 28 December", question)
+            self.assertIn("morning, afternoon, or evening", reply("yes"))
+            self.assertEqual(reply("evening"), "Shall I book 2026-12-28 (evening)? Type yes to confirm.")
+            write.assert_not_called()

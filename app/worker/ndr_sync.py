@@ -8,6 +8,7 @@ from uuid import uuid4
 from app.db.repo import upsert_ndrs
 from app.db.schema import open_database
 from app.tms.client import TmsError
+from app.worker.outreach import enqueue_page
 
 
 def sync_status(database, tenant):
@@ -31,7 +32,7 @@ def queue_sync(database, tenant):
     return sync_status(database, tenant)
 
 
-def process_sync_page(client, *, refresh_seconds=None):
+def process_sync_page(client, *, refresh_seconds=None, outreach=False):
     tenant = client.tenant
     token = uuid4().hex
     automatic = refresh_seconds is not None
@@ -77,6 +78,8 @@ def process_sync_page(client, *, refresh_seconds=None):
                      total, len(result["data"]), next_refresh, tenant, token),
                 )
                 if checkpoint.rowcount:
+                    if outreach:
+                        enqueue_page(database, tenant, result["data"], next_page is None)
                     upsert_ndrs(database, tenant, result)
             return bool(checkpoint.rowcount and next_page is not None)
         except TmsError as error:
