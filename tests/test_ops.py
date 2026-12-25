@@ -21,6 +21,28 @@ from app.worker.reminders import check_reminders
 
 
 class OpsTest(unittest.TestCase):
+    def test_rescue_metrics_count_final_shipments_once_and_separate_pending(self):
+        from app.api.ops import summarize
+
+        def case(cid, awb, status, seconds=None):
+            return dict(id=cid, awb=awb, contacted_at="start", delivery_status=status,
+                        resolution_seconds=seconds, resolved_at="end" if seconds is not None else None)
+
+        rows = [case(1, "A", "DELIVERED", 30), case(2, "A", "DELIVERED", 60),
+                case(3, "B", "RETURNED_TO_ORIGIN", 120), case(4, "C", "IN_TRANSIT", 3600),
+                case(5, "D", None), case(6, "E", "RTO_REQUESTED")]
+        metrics = summarize(rows)
+        self.assertEqual(metrics["median_resolution_seconds"], 90)
+        self.assertEqual(metrics["contacted_shipments"], 5)
+        self.assertEqual(metrics["delivered"], 1)
+        self.assertEqual(metrics["unsuccessful"], 1)
+        self.assertEqual(metrics["known_outcomes"], 2)
+        self.assertEqual(metrics["rescued_percent"], 50)
+        self.assertEqual(metrics["pending_outcomes"], 2)
+        self.assertEqual(metrics["unchecked"], 1)
+        self.assertIsNone(summarize(rows[-2:])["rescued_percent"])
+        self.assertIsNone(summarize([])["median_resolution_seconds"])
+
     def test_admin_scenarios_use_fresh_shipments_and_the_shared_agent(self):
         reasons = {
             "CUSTOMER_NOT_REACHABLE": "we missed you",
@@ -361,9 +383,22 @@ class OpsTest(unittest.TestCase):
             self.assertEqual([item["actor"] for item in detail["messages"]], ["assistant", "reminder", "customer", "staff"])
             self.assertEqual([item["event"] for item in detail["timeline"]], ["first_message", "reminder_sent", "voice_ringing", "voice_missed", "ops_handoff", "ops_takeover"])
 
+            with closing(open_database(db_path)) as database:
+                record_call(database, detail["id"], "test", "mock", 1000, 500, 0, 20, True,
+                            task="interpret", pricing=(80, {"test:mock": (1, 2, None)}))
             shipment_status = "DELIVERED"
             self.assertEqual(client.post(f"{case}/check-delivery").json(), {"delivery_status": "DELIVERED"})
             self.assertEqual(client.get("/api/ops/cases").json()["metrics"]["rescued_percent"], 100)
+            for endpoint in ("/api/ops/overview", "/api/ops/costs"):
+                data = client.get(endpoint).json()
+                usage = data.get("ai_usage", data)
+                self.assertEqual(usage["rescued_shipments"], 1)
+                self.assertAlmostEqual(usage["estimated_per_rescue_inr"], 0.16)
+                self.assertEqual(usage["estimated_per_rescue_inr"], usage["estimated_cost_inr"])
+            shipment_status = "IN_TRANSIT"
+            client.post(case + "/check-delivery").raise_for_status()
+            self.assertIsNone(client.get("/api/ops/costs").json()["estimated_per_rescue_inr"])
+            self.assertEqual(client.get("/api/ops/overview").json()["metrics"]["pending_outcomes"], 1)
             closing_message = {"role": "assistant", "text": "Sorry for the inconvenience. Thank you for your time. We’ll stop sending messages about this delivery."}
             self.assertEqual(client.post(f"{path}/messages", json={"text": "STOP"}).json(), {
                 "state": "stopped", "messages": [closing_message],

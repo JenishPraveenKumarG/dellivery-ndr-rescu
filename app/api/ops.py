@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+from statistics import median
 from secrets import compare_digest, token_urlsafe
 from typing import Literal
 
@@ -340,20 +341,50 @@ def case_rows(database, tenant, source):
     return [dict(row) for row in database.execute(f"SELECT * FROM ({CASE_QUERY})" + order, (tenant,))]
 
 
+# Only final shipment outcomes belong in the rescue rate. A return request
+# or an in-transit parcel can still change, so unknown statuses remain pending.
+UNSUCCESSFUL = {"RTO_DELIVERED", "RETURNED_TO_ORIGIN", "RETURNED", "CANCELLED", "CANCELED", "LOST"}
+
+
+def shipment_outcomes(rows):
+    # A shipment can produce several failure reports. Use its latest contacted case.
+    latest = {}
+    for row in rows:
+        if row["contacted_at"] and (row["awb"] not in latest or row["id"] > latest[row["awb"]]["id"]):
+            latest[row["awb"]] = row
+    statuses = Counter((row["delivery_status"] or "").strip().upper() for row in latest.values())
+    delivered = statuses["DELIVERED"]
+    unsuccessful = sum(statuses[status] for status in UNSUCCESSFUL)
+    known = delivered + unsuccessful
+    checked = len(latest) - statuses[""]
+    return {
+        "contacted_shipments": len(latest),
+        "delivery_checks": checked,
+        "known_outcomes": known,
+        "delivered": delivered,
+        "unsuccessful": unsuccessful,
+        "pending_outcomes": checked - known,
+        "unchecked": statuses[""],
+        "rescued_percent": round(100 * delivered / known) if known else None,
+    }
+
+
+def add_rescue_cost(usage, delivered):
+    spend = usage["estimated_cost_inr"]
+    usage["rescued_shipments"] = delivered
+    usage["estimated_per_rescue_inr"] = spend / delivered if spend is not None and delivered else None
+
+
 def summarize(rows):
     resolved = [row for row in rows if row["resolved_at"] is not None]
-    # Count delivery only when a staff refresh confirms it with the TMS.
-    checked = [row for row in rows if row["contacted_at"] and row["delivery_status"]]
-    rescued = sum(row["delivery_status"] == "DELIVERED" for row in checked)
     times = [row["resolution_seconds"] for row in resolved if row["resolution_seconds"] is not None]
     return {
         "total_cases": len(rows),
         "contacted": sum(row["contacted_at"] is not None for row in rows),
         "resolved": len(resolved),
-        "rescued_percent": round(100 * rescued / len(checked)) if checked else None,
-        "delivery_checks": len(checked),
-        "delivered": rescued,
+        **shipment_outcomes(rows),
         "average_resolution_seconds": round(sum(times) / len(times)) if times else None,
+        "median_resolution_seconds": median(times) if times else None,
     }
 
 
@@ -424,6 +455,14 @@ def costs(request: Request, conversation: int | None = None, page: int = 1):
         database.execute("BEGIN")
         report = ai_usage.summarize(database, tenant, request.app.state.llm_pricing,
                                     details=True, conversation=conversation, page=max(1, page))
+        shipments = database.execute(
+            """SELECT c.id, n.awb, first.created_at AS contacted_at, d.status AS delivery_status
+               FROM conversations c JOIN ndrs n ON n.tenant_hash=c.tenant_hash AND n.ndr_id=c.ndr_id
+               JOIN chat_messages first ON first.conversation_id=c.id AND first.kind='first_message'
+               LEFT JOIN delivery_checks d ON d.conversation_id=c.id
+               WHERE c.tenant_hash=? AND (? IS NULL OR c.id=?)""", (tenant, conversation, conversation),
+        )
+        add_rescue_cost(report, shipment_outcomes(shipments)["delivered"])
         report["pricing"]["active"] = active_model(request)
         return report
 
@@ -436,8 +475,11 @@ def overview(request: Request, source: Literal["sandbox", "pilot"] = "sandbox"):
         sync = sync_status(database, tenant) if source == "sandbox" else None
         daily_attempts = recent_attempt_volume(database, tenant, source, rows)
         usage = ai_usage.summarize(database, tenant, request.app.state.llm_pricing) if source == "sandbox" else None
+    metrics = summarize(rows)
+    if usage is not None:
+        add_rescue_cost(usage, metrics["delivered"])
     return {
-        "metrics": summarize(rows),
+        "metrics": metrics,
         "reasons": dict(Counter(row["reason"] or "UNKNOWN" for row in rows)),
         "states": dict(Counter(row["state"] for row in rows)),
         "sync": sync,

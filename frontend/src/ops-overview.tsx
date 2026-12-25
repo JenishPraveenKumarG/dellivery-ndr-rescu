@@ -6,7 +6,8 @@ const dayLabel = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'shor
 export type OverviewData = {
   metrics: {
     total_cases: number; contacted: number; resolved: number; rescued_percent: number | null
-    delivered: number; delivery_checks: number; average_resolution_seconds: number | null
+    delivered: number; known_outcomes: number; contacted_shipments: number; unsuccessful: number
+    pending_outcomes: number; unchecked: number; median_resolution_seconds: number | null
   }
   reasons: Record<string, number>
   states: Record<string, number>
@@ -15,14 +16,14 @@ export type OverviewData = {
   daily_attempts: { day: string; count: number }[]
   ai_usage: {
     unknown: number; calls: number; blocks: {abuse: number; redirects: number}
-    estimated_cost_inr: number | null; estimated_per_resolved_inr: number | null
+    estimated_cost_inr: number | null; estimated_per_rescue_inr: number | null
   } | null
 }
 type QueueFilter = { reason?: string; state?: string; ndrId?: string }
 
 function duration(seconds: number | null) {
   if (seconds === null) return '—'
-  if (seconds < 60) return `${seconds}s`
+  if (seconds < 60) return `${Math.round(seconds)}s`
   if (seconds < 3600) return `${Math.round(seconds / 60)}m`
   return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`
 }
@@ -147,8 +148,8 @@ export function OpsOverview({ overview, pilot, reasons, statuses, openQueue, ret
     {loadingFirstCases ? <OverviewSkeleton /> : <><section className="metrics overview-metrics" aria-label="Delivery metrics">
       <div><span>Contacted</span><strong>{pilot ? '—' : lookup.format(metrics.contacted)}</strong><small>Customer chats started</small></div>
       <div><span>Resolved</span><strong>{pilot ? '—' : lookup.format(metrics.resolved)}</strong><small>Verified TMS updates</small></div>
-      <div><span>Rescued</span><strong>{metrics.rescued_percent == null ? '—' : `${metrics.rescued_percent}%`}</strong><small>{metrics.delivery_checks} deliveries checked</small></div>
-      <div><span>Avg. verified update</span><strong>{duration(metrics.average_resolution_seconds)}</strong><small>From first contact</small></div>
+      <div><span>Rescued</span><strong>{metrics.rescued_percent == null ? '—' : `${metrics.rescued_percent}%`}</strong><small>{pilot ? 'Sandbox only' : `${lookup.format(metrics.known_outcomes)} of ${lookup.format(metrics.contacted_shipments)} outcomes known`}</small></div>
+      <div><span>Median resolution</span><strong>{duration(metrics.median_resolution_seconds)}</strong><small>From first contact</small></div>
     </section>
     <div className="overview-panels">
       <section className="case-insights" aria-label="Case insights">
@@ -178,18 +179,19 @@ export function OpsOverview({ overview, pilot, reasons, statuses, openQueue, ret
               <strong>{estimatedAmount(usage.estimated_cost_inr)}</strong>
               <small>{usage.unknown ? usage.unknown + ' calls missing cost' : 'View costs & usage ↗'}</small>
             </button>
-            <button onClick={showCosts}><span>Per verified case</span><strong>{estimatedAmount(usage.estimated_per_resolved_inr)}</strong></button>
+            <button onClick={showCosts}><span>LLM per rescue</span><strong>{estimatedAmount(usage.estimated_per_rescue_inr)}</strong></button>
             <button onClick={showCosts}><span>Guardrail blocks</span><strong>{lookup.format(usage.blocks.abuse + usage.blocks.redirects)}</strong>
               <small>{usage.blocks.abuse} abuse closures · {usage.blocks.redirects} redirects</small></button>
           </section>}
           {usage && <section className="panel delivery-results" aria-label="Delivery outcomes">
-            <header className="insight-heading"><h3>Delivery outcomes</h3><small>{metrics.delivery_checks} checked</small></header>
+            <header className="insight-heading"><h3>Delivery outcomes</h3><small>{metrics.unchecked} unchecked</small></header>
             <div className="delivery-counts">
               <span><strong>{lookup.format(metrics.delivered)}</strong>Delivered</span>
-              <span><strong>{lookup.format(metrics.delivery_checks - metrics.delivered)}</strong>Other outcomes</span>
+              <span><strong>{lookup.format(metrics.unsuccessful)}</strong>Unsuccessful</span>
+              <span><strong>{lookup.format(metrics.pending_outcomes)}</strong>Pending</span>
             </div>
             <div className="delivery-track" aria-hidden="true">
-              <span style={{width: (metrics.delivery_checks ? 100 * metrics.delivered / metrics.delivery_checks : 0) + '%'}} />
+              <span style={{width: (metrics.known_outcomes ? 100 * metrics.delivered / metrics.known_outcomes : 0) + '%'}} />
             </div>
           </section>}
         </div>

@@ -11,30 +11,6 @@ const { PUBLIC_DEMO_USERNAME, PUBLIC_DEMO_PASSWORD } = process.env
 if (Boolean(PUBLIC_DEMO_USERNAME) !== Boolean(PUBLIC_DEMO_PASSWORD)) {
   throw new Error('Set both public demo credentials to show them on the landing page.')
 }
-let opsDemoUser = PUBLIC_DEMO_USERNAME || ''
-let opsDemoPass = PUBLIC_DEMO_PASSWORD || ''
-if (!opsDemoPass) {
-  try {
-    const localEnv = await readFile(new URL('../.env.local', import.meta.url), 'utf8')
-    const parsed = {}
-    for (const line of localEnv.split(/\r?\n/)) {
-      const trimmed = line.trim()
-      if (!trimmed || trimmed.startsWith('#')) continue
-      const idx = trimmed.indexOf('=')
-      if (idx === -1) continue
-      const key = trimmed.slice(0, idx).trim()
-      if (key === 'OPS_ADMIN_USER' || key === 'OPS_ADMIN_PASSWORD') {
-        parsed[key] = trimmed.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '')
-      }
-    }
-    if (parsed.OPS_ADMIN_PASSWORD) {
-      opsDemoUser = parsed.OPS_ADMIN_USER || 'admin'
-      opsDemoPass = parsed.OPS_ADMIN_PASSWORD
-    }
-  } catch {
-    // Optional local env file for sandbox demo convenience.
-  }
-}
 const htmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 const escapeHtml = value => value.replace(/[&<>"']/g, character => htmlEntities[character])
 const demoAccess = PUBLIC_DEMO_USERNAME
@@ -63,8 +39,8 @@ const options = {
   sourcemap: watch,
   target: 'es2020',
   define: {
-    __DEMO_USERNAME__: JSON.stringify(opsDemoUser),
-    __DEMO_PASSWORD__: JSON.stringify(opsDemoPass),
+    __DEMO_USERNAME__: JSON.stringify(PUBLIC_DEMO_USERNAME || ''),
+    __DEMO_PASSWORD__: JSON.stringify(PUBLIC_DEMO_PASSWORD || ''),
   },
   logLevel: 'info',
 }

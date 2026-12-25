@@ -25,6 +25,8 @@ export type Costs = Usage & {
   conversations: number
   resolved: number
   estimated_per_resolved_inr: number | null
+  estimated_per_rescue_inr: number | null
+  rescued_shipments: number
   legacy: number
   models: (Usage & {provider: string; model: string})[]
   tasks: (Usage & {task: string | null})[]
@@ -219,11 +221,11 @@ export function OpsCosts({data, conversation, loadPage, select, save}: {
       <div className="cost-stats">
         <div><span>Estimated LLM spend</span><strong>{money(total)}</strong>
           <small>{data.unknown ? 'Partial · ' + count(data.unknown) + ' calls missing rates or usage' : 'All recorded calls priced'}</small></div>
-        <div><span>Per conversation</span><strong>{money(total === null ? null : total / data.conversations)}</strong>
-          <small>{count(data.conversations)} conversations with calls</small></div>
-        <div><span>Per verified case</span><strong>{data.resolved ? money(data.estimated_per_resolved_inr) : '—'}</strong><FinanceWarning usage={data}/>
+        <div><span>Per verified case</span><strong>{money(data.estimated_per_resolved_inr)}</strong>
           <small>{count(data.resolved)} verified cases</small></div>
-        <div><span>Provider calls</span><strong>{count(data.calls)}</strong><small>{count(data.failed_calls)} failed</small></div>
+        <div><span>LLM per rescue</span><strong>{money(data.estimated_per_rescue_inr)}</strong><FinanceWarning usage={data}/>
+          <small>{count(data.rescued_shipments)} confirmed deliveries</small></div>
+        <div><span>Provider calls</span><strong>{count(data.calls)}</strong><small>{count(data.failed_calls)} failed · {money(total === null ? null : total / data.conversations)} per chat</small></div>
       </div>
       {controls}
       <nav className="usage-switch" aria-label="Usage sections">

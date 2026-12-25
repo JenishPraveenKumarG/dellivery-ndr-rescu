@@ -43,7 +43,7 @@ Set `OPS_ADMIN_PASSWORD` to a private password in the ignored `.env.local` file.
 
 Open [Admin](http://127.0.0.1:5173/ops), sign in, and choose **Scenarios**. Select a failure reason to open a fresh sandbox shipment and reply in the embedded chat. Once a TMS update is verified, the panel keeps the result visible and loads the next unused shipment for that reason. Use **Find next case** to retry an unavailable feed or move on after `STOP`.
 
-For judging, submit the deployed landing-page URL. To show a **Hackathon demo login** card, set `PUBLIC_DEMO_USERNAME` and `PUBLIC_DEMO_PASSWORD` in the frontend build environment, then rebuild. Use the same dedicated demo values for `OPS_ADMIN_USER` and `OPS_ADMIN_PASSWORD` on the separate sandbox backend. Anyone who visits the landing page can read the public demo credentials.
+For judging, submit the deployed landing-page URL. To show a **Hackathon demo login** card, set `PUBLIC_DEMO_USERNAME` and `PUBLIC_DEMO_PASSWORD` in the frontend build environment, then rebuild. Use the same dedicated demo values for `OPS_ADMIN_USER` and `OPS_ADMIN_PASSWORD` on the separate sandbox backend. Anyone who visits the site can read the public demo credentials and use the sandbox dashboard. Leave both public variables unset for private sign-in. The frontend build ignores backend admin settings and the local environment file.
 
 To run the standalone customer chat alongside Admin with faster reminder and handoff timers, use this backend command instead:
 
@@ -172,10 +172,9 @@ The examples also informed the implementation, so these are regression results.
 
 ### Finance warning
 
-Overview and Costs & usage flag estimated LLM spend **above ₹10 per verified case**.
-A partial estimate omits calls with missing usage or pricing. A missing denominator
-shows no warning. This measures model spend per verified update, including returns.
-For the pilot finance KPI use total pilot costs and confirmed rescued deliveries.
+Overview shows median time from first contact to verified TMS update, alongside the rescue rate among contacted shipments with final outcomes. Staff use **Check delivery** to refresh the TMS status. The latest contacted case for each AWB represents one shipment. In-transit and unknown statuses stay pending, and unchecked shipments are shown separately. Confirmed deliveries count as rescues. Final returns, cancellations and lost shipments count as unsuccessful.
+
+Overview and Costs & usage flag estimated model spend **above ₹10 per confirmed rescue**. The estimate includes spend on unsuccessful and pending cases. Missing rates or token counts make it partial. With no confirmed deliveries, the cost per rescue is unavailable. Costs & usage also shows spend per verified update, including returns. Total operating cost requires separate pilot expense data.
 
 ### Optional NDR push and polling
 

@@ -704,9 +704,9 @@ body:has(.signin-shell) #root { width: min(100%, 875px); }
   .insight-grid .ops-spend button:hover:enabled { background: var(--wash); }
   .insight-grid .ops-spend button strong { font-size: clamp(19px,1.7vw,26px); color: var(--ink); }
   .insight-grid .ops-spend .spend-total strong { color: var(--accent-dark); }
-  .insight-grid .ops-spend button:nth-child(3)::after { content: "Average LLM cost"; color: var(--muted); font-size: 10px; font-weight: 400; }
+  .insight-grid .ops-spend button:nth-child(3)::after { content: "Confirmed deliveries"; color: var(--muted); font-size: 10px; font-weight: 400; }
   .insight-grid .delivery-results { display: flex; flex-direction: column; min-height: 0; }
-  .delivery-counts { display: grid; grid-template-columns: 1fr 1fr; flex: 1; align-items: center; padding: 0 14px; color: var(--muted); font-size: 11px; }
+  .delivery-counts { display: grid; grid-template-columns: 1fr 1.2fr 1fr; flex: 1; align-items: center; padding: 0 14px; color: var(--muted); font-size: 11px; }
   .delivery-counts strong { display: block; color: var(--ink); font-size: 20px; }
   .delivery-counts span:first-child strong { color: #13806c; }
   .delivery-track { background: #e7eaf4; height: 6px; border-radius: 4px; overflow: hidden; margin: 0 14px 12px; }

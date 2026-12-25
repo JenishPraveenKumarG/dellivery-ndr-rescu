@@ -4,13 +4,15 @@ Read this first after `/compact` or in a new session. See the [hackathon brief](
 
 ## Latest checkpoint before /compact
 
-- Pushed 1933d7d and 53f4d0f to origin/main. The latest project changes passed 66 backend tests, 4 frontend tests and the frontend build.
+- Last pushed checkpoint: 38dbb7d on main. Login and metrics changes prepared locally. Verified 67 backend tests, 5 frontend tests, frontend build and git diff --check.
+- **Judge access:** Only PUBLIC_DEMO_USERNAME and PUBLIC_DEMO_PASSWORD enable the public login card and autofill. Use a separate judging sandbox. The build ignores local admin credentials. Four configured credentials had zero exact matches across the 16 rebuilt private-mode assets. Rotate any password exposed by an older build.
+- **Next:** prepare Railway deployment with persistent SQLite, enable evaluator routes and test the public URL. Keep provider and TMS keys server-side.
 - Verified both evaluator hooks locally against the hosted sandbox, including a duplicate confirmation. Public deployment and physical microphone/speaker checks remain pending.
 - Voice demo: wait 15 seconds, click Call → Answer → Speak. Follow-up calls skip reminders and resume the last assistant question. Partial replies can reach Call pending. Silent cases stay Reminded after the reminder. Missed, declined and unresolved browser calls go to Needs staff. No phone dialing.
 - Reason-specific call intros, order context in greetings, spoken dates, conversational confirmations, browser voice picker and sentence pauses implemented. Latest frontend build passed. Physical audio unverified. Review older ISO date assertions when running the full suite again.
 - Product summaries and search in Case queue and Case audit, full order details in drawers. 7 ops tests and frontend build passed. Brand rules implemented per tenant, including handoff for disabled actions.
 
-- **Finance warning** on Overview and Costs & usage when estimated_per_resolved_inr > ₹10. Partial when some calls lack costs. This is the model-only proxy per verified case, including returns. Total pilot spend per confirmed rescued delivery still requires attribution and operating costs.
+- **Pilot metrics:** Overview shows median time from first contact to a verified TMS update. Check delivery refreshes outcomes. Count the latest contacted case per AWB once, with pending and unchecked shipments excluded from the rescue rate. Overview and Costs & usage warn above ₹10 estimated model spend per confirmed rescue. Per verified case remains available separately. Missing pricing can make the model estimate partial.
 - **Hybrid NDR outreach** [setup](../README.md#optional-ndr-push-and-polling). Disabled by default. NDR_WEBHOOK_SECRET enables authenticated POST /api/webhooks/ndr plus background processing. Only the configured ops tenant is used. After baseline, newly seen open reports from polling and pushed IDs share durable SQLite jobs. The agent verifies TMS data, opt-outs, existing chats and brand rules. No external registration performed. Verify provider payload, callback authentication and public routing before a live demo. Run tests.test_outreach with simulated TMS.
 
 

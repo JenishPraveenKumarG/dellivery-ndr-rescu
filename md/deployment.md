@@ -55,14 +55,12 @@ http {
 ```
 
 ### B. `deploy/start.sh`
-Rebuilding `frontend` on boot takes ~200 ms and lets [frontend/build.mjs](../frontend/build.mjs) read `OPS_ADMIN_PASSWORD` / `PUBLIC_DEMO_*` from HF Space Secrets at runtime instead of baking secrets into the image:
+Only set `PUBLIC_DEMO_USERNAME` and `PUBLIC_DEMO_PASSWORD` for a dedicated judging sandbox. These values appear in the browser. Leave both unset for private sign-in. Never copy private admin or provider credentials into these variables.
 
 ```bash
 #!/usr/bin/env sh
 set -eu
 
-export PUBLIC_DEMO_USERNAME="${PUBLIC_DEMO_USERNAME:-${OPS_ADMIN_USER:-admin}}"
-export PUBLIC_DEMO_PASSWORD="${PUBLIC_DEMO_PASSWORD:-${OPS_ADMIN_PASSWORD:-}}"
 
 npm --prefix frontend run build
 

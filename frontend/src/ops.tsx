@@ -398,7 +398,7 @@ function SignInScreen({ signedIn, busy, error, onLogin }: {
             demoDialog.current?.close()
           }}>Auto-fill credentials →</button>
         </div>
-      </div> : <p className="demo-missing">Set <code>OPS_ADMIN_PASSWORD</code> in <code>.env.local</code> or use submission creds.</p>}
+      </div> : <p className="demo-missing">Use the login details provided with the submission.</p>}
 
       <aside className="demo-security-note" aria-label="Security architecture note">
         <div className="demo-sec-head">
