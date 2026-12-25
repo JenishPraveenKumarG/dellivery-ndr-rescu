@@ -57,7 +57,7 @@ Run `npm --prefix frontend run dev` and open [the customer chat](http://127.0.0.
 
 The **Live sandbox** view loads records for the configured TMS tenant automatically when the backend starts. After a completed pass it waits five minutes before it checks again. Set `OPS_SYNC_INTERVAL_SECONDS` to change that interval. The dashboard refreshes as pages are saved, so staff can use cases already loaded while new ones arrive. If automatic retries run out, **Retry sync** continues from the last saved page. The **Pilot dataset** view shows the 2,000 read-only fixtures locally when the supplied pilot pack is present. Its cases are separate from the sandbox and offer no live shipment actions.
 
-Leave a fresh chat unanswered for two timer intervals. The first adds one reminder to the browser chat. The second routes the case to **Needs staff** and pauses the bot. Click **Take over** and send a staff reply, which appears in the customer tab. Staff can also take over an open chat. The reminder and ownership state survive API restarts. Both timers default to 15 minutes when the overrides are omitted.
+When a customer replies but leaves the delivery unresolved, **Call pending** appears after 15 seconds without another reply. Silent cases stay **Reminded** after the chat reminder. In either case, choose **Open call** to resume the same conversation, then click **Call** in the browser. A missed, declined or unresolved call moves the case to **Needs staff**. Click **Take over** to reply as staff. Pending and verified writes, opt-outs and closed chats skip this escalation. Brand restrictions and failed TMS updates can require immediate review. The offline and live fixture harnesses use the chat-only reminder flow because the fixtures contain no voice events.
 
 **Check delivery** reads and stores the current status from Dellivery for a case. The rescue percentage uses only contacted cases with a checked delivery status and counts those marked `DELIVERED`. Resolved and average resolution time use verified TMS actions. The demo sends reminders to the browser chat.
 
@@ -126,7 +126,9 @@ GROQ_MODEL=openai/gpt-oss-20b
 LLM_PROVIDER=groq
 ```
 
-Restart FastAPI and send a new scheduling request in customer chat. The admin dashboard records the model used and estimates its cost when a matching price is configured. Switch back to Gemini with `LLM_PROVIDER=gemini`. Each request goes to the selected provider.
+Restart FastAPI and send a new scheduling request in customer chat. The admin dashboard records the model used and estimates its cost when a matching price is configured. Switch back to Gemini with `LLM_PROVIDER=gemini`. Set `LLM_FALLBACK_PROVIDER=gemini` with `LLM_PROVIDER=groq` to switch automatically on network failures, 408, 429 or server errors. Reverse the two values to prefer Gemini, or set the fallback to `none` to disable it. Restart the backend after editing. Both providers need keys. Each attempt records its own usage.
+
+Run `.venv/bin/python -m scripts.eval_harness --live-llm --batch 1 --failures` for the first case per language. Remove `--batch 1` for all 300. Live requests can incur charges. Rerunning resumes completed outcomes from the local progress file for the same fixtures and ordered models. Use `--fresh` after prompt or logic changes. Incomplete cases retry on the next run. After three consecutive unavailable cases the remaining cases stay pending. Accuracy covers scored conversations only.
 
 Customer text goes through local Microsoft Presidio detection before the vocabulary filter in both dialogue and slot-only modes. Install requirements including the English spaCy model before starting the API. The first model turn loads it into memory. English name detection and patterns for Indian contact details, pincodes and address cues are best effort, especially for Hindi and Tamil. Detector errors produce empty customer input for the model. This filter applies to model requests only. SQLite and authorized TMS actions use original details.
 With a provider configured, the model interprets replies after the opening and drafts the response. It receives allowlisted delivery words and structured conversation state. Address details, shipment records, and full chat messages stay out of provider calls. Python controls confirmation and TMS writes. Exact `STOP` works without a model, and natural opt-outs such as “stop messaging me” use the same opt-out flow. Set `ENABLE_LLM_DIALOGUE=0` to use the slot-only model path during troubleshooting.
@@ -221,6 +223,5 @@ external browser service. Use synthetic demo details. The app receives text
 and stores call states, with no audio upload to the app. This simulates an
 incoming call inside the scenario, without dialing a telephone number.
 Transient call signaling and microphone network errors retry after 1 and 2
-seconds. A declined or unanswered call consumes the single reminder. Set
-OPS_REMINDER_SECONDS above 15 to allow time to initiate a call before the
-regular chat reminder. The default is 900 seconds.
+seconds. Only one call is allowed per conversation. OPS_REMINDER_SECONDS
+controls the chat reminder and OPS_HANDOFF_SECONDS controls the wait before a call is due.

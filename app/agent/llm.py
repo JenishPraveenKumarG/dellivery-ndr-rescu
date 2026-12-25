@@ -6,6 +6,7 @@ import json
 import re
 import time
 from datetime import timedelta
+from email.utils import parsedate_to_datetime
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -69,7 +70,14 @@ def configured_slot_model(settings):
         key = settings.get(key_name)
         if not key:
             raise ValueError(f"Set {key_name} when LLM_PROVIDER={selected}.")
-        return client(key, settings.get(model_name) or default_model)
+        primary = client(key, settings.get(model_name) or default_model)
+        backup = settings.get("LLM_FALLBACK_PROVIDER", "").strip().casefold()
+        if not backup or backup == "none":
+            return primary
+        if backup not in providers or backup == selected:
+            raise ValueError("Choose a different fallback provider or none.")
+        secondary = configured_slot_model({**settings, "LLM_PROVIDER": backup, "LLM_FALLBACK_PROVIDER": ""})
+        return FailoverModel(primary, secondary)
     return None
 
 
@@ -101,7 +109,22 @@ def slot_instructions(today):
 
 
 class SlotModelError(Exception):
-    pass
+    def __init__(self, message, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+    @classmethod
+    def http(cls, label, response):
+        status = response.status_code
+        delay = None
+        if status in (408, 429) or status >= 500:
+            value = response.headers.get("Retry-After", "")
+            try:
+                delay = float(value) if re.fullmatch(r"[0-9]{1,12}", value) else (
+                    parsedate_to_datetime(value).timestamp() - time.time())
+            except (TypeError, ValueError, OverflowError):
+                delay = 10 if status == 429 else 1
+        return cls(f"{label} returned HTTP {status}.", max(1, delay) if delay is not None else None)
 
 
 class GeminiError(SlotModelError):
@@ -186,7 +209,7 @@ class GeminiSlotModel(HostedSlotModel):
                 if visible_output is not None or usage.reasoning_tokens is not None:
                     usage.output_tokens = (visible_output or 0) + (usage.reasoning_tokens or 0)
             if not response.is_success:
-                raise GeminiError(f"Gemini returned HTTP {response.status_code}.")
+                raise GeminiError.http("Gemini", response)
             candidates = payload.get("candidates", [])
             if not candidates or candidates[0].get("finishReason") != "STOP":
                 raise GeminiError("Gemini did not finish a usable response.")
@@ -194,7 +217,7 @@ class GeminiSlotModel(HostedSlotModel):
             text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
             return parse(text)
         except httpx.RequestError:
-            raise GeminiError("Gemini could not be reached.") from None
+            raise GeminiError("Gemini could not be reached.", retry_after=1) from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise GeminiError("Gemini returned an invalid slot response.") from None
 
@@ -248,9 +271,9 @@ class SlotModel(HostedSlotModel):
                     if entry.get("type") == "output_text":
                         return parse(entry["text"])
         except httpx.HTTPStatusError as error:
-            raise SlotModelError(f"{self.provider_label} returned HTTP {error.response.status_code}.") from None
+            raise SlotModelError.http(self.provider_label, error.response) from None
         except httpx.RequestError:
-            raise SlotModelError(f"{self.provider_label} could not be reached.") from None
+            raise SlotModelError(f"{self.provider_label} could not be reached.", retry_after=1) from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise SlotModelError(f"{self.provider_label} returned an invalid slot response.") from None
         raise SlotModelError(f"{self.provider_label} returned no structured response.")
@@ -297,8 +320,28 @@ class GroqSlotModel(HostedSlotModel):
                 raise SlotModelError("Groq did not finish a usable response.")
             return parse(choices[0]["message"]["content"])
         except httpx.HTTPStatusError as error:
-            raise SlotModelError(f"Groq returned HTTP {error.response.status_code}.") from None
+            raise SlotModelError.http("Groq", error.response) from None
         except httpx.RequestError:
-            raise SlotModelError("Groq could not be reached.") from None
+            raise SlotModelError("Groq could not be reached.", retry_after=1) from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise SlotModelError("Groq returned an invalid slot response.") from None
+
+
+class FailoverModel(HostedSlotModel):
+    """Share cooldowns across tasks while each adapter records its own attempt."""
+
+    def __init__(self, primary, backup):
+        self.clients = (primary, backup)
+        self.ready = {client: 0 for client in self.clients}
+
+    def structured(self, content, instructions, schema, parse, record_usage=None):
+        for client in self.clients:
+            if self.ready[client] > time.monotonic():
+                continue
+            try:
+                return client.structured(content, instructions, schema, parse, record_usage)
+            except SlotModelError as error:
+                if error.retry_after is None:
+                    raise
+                self.ready[client] = time.monotonic() + error.retry_after
+        raise SlotModelError("Providers temporarily unavailable.", max(0, min(self.ready.values()) - time.monotonic()))

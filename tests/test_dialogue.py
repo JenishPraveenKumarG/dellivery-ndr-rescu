@@ -92,10 +92,10 @@ class DialogueTest(unittest.TestCase):
             opened = client.post(base, json={"awb": event["awb"], "tms_api_key": "tenant-key"}).json()
             path = f"{base}/{opened['conversation_id']}/messages"
             proposal = client.post(path, json={"text": "Please deliver tomorrow afternoon"}).json()["messages"][0]["text"]
-            self.assertIn("Shall I book 2026-12-25 (afternoon)?", proposal)
+            self.assertIn("Can we deliver on Friday, 25 December in the afternoon?", proposal)
             write.assert_not_called()
             confirmed = client.post(path, json={"text": "yes"}).json()["messages"][0]["text"]
-            self.assertEqual(confirmed, "Your delivery is booked for 2026-12-25 (afternoon).")
+            self.assertEqual(confirmed, "Your delivery is booked for Friday, 25 December in the afternoon.")
             self.assertEqual(client.post(path, json={"text": "yes"}).json()["messages"][0]["text"], confirmed)
             write.assert_called_once()
 
@@ -145,7 +145,7 @@ class DialogueTest(unittest.TestCase):
             self.assertTrue(dated.startswith("27 December falls on a Sunday."))
             self.assertEqual(reply("yes"), dated)
             self.assertEqual(reply("Monday"), "For 2026-12-28, would you prefer morning, afternoon, or evening?")
-            self.assertEqual(reply("evening"), "Shall I book 2026-12-28 (evening)? Type yes to confirm.")
+            self.assertEqual(reply("evening"), "Can we deliver on Monday, 28 December in the evening? Reply yes to confirm.")
             hindi = reply("1. परसों डिलीवरी कर दीजिए।")
             self.assertIn("रविवार", hindi)
             self.assertIn("2026-12-26", hindi)
@@ -165,5 +165,5 @@ class DialogueTest(unittest.TestCase):
             self.assertNotIn("Saturday", question)
             self.assertIn("Monday, 28 December", question)
             self.assertIn("morning, afternoon, or evening", reply("yes"))
-            self.assertEqual(reply("evening"), "Shall I book 2026-12-28 (evening)? Type yes to confirm.")
+            self.assertEqual(reply("evening"), "Can we deliver on Monday, 28 December in the evening? Reply yes to confirm.")
             write.assert_not_called()

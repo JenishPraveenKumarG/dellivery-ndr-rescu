@@ -44,11 +44,13 @@ def redact_reply(text):
     except Exception:
         # Never fall back to sending customer text on detector failure.
         return ""
+    # A predicted name may include an entire delivery request. Preserve only
+    # the scheduling phrase inside that span, never the surrounding words.
+    scheduling = {i for slot in slots for i in range(slot.start(), slot.end())}
     result = list(text)
     for match in matches:
-        if match.entity_type in {"PERSON", "LOCATION"} and any(
-            slot.start() <= match.start and match.end <= slot.end() for slot in slots
-        ):
-            continue
-        result[match.start:match.end] = " " * (match.end - match.start)
+        predicted = match.entity_type in {"PERSON", "LOCATION"}
+        for i in range(match.start, match.end):
+            if not predicted or i not in scheduling:
+                result[i] = " "
     return "".join(result)

@@ -1262,3 +1262,44 @@ dialog.dispatch-drawer {
 .audit-table-wrap td:first-child small { max-width:clamp(130px,15vw,230px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .audit-hero .audit-products { font-weight:650; overflow-wrap:anywhere; }
 .voice-layer .voice-picker { max-width:90%; color:white; background:#144b49; border:1px solid #ffffff50; border-radius:10px; padding:7px 12px; font-size:13px; }
+
+/* Shipment workspace */
+.dispatch-drawer .case-workspace .detail-heading { padding: 20px; background: #192443; color: white; }
+.case-workspace .detail-heading h2 { margin: 0 0 4px; color: white; letter-spacing: .02em; }
+.case-workspace .detail-heading small { color: #d2dcf6; }
+.case-workspace .detail-heading .close-case { color: white; background: #ffffff14; border-color: #ffffff36; }
+.dispatch-drawer .case-workspace .shipment-facts {
+  grid-template-columns: 1fr 1fr 1fr; margin: 0; padding: 17px 20px; background: white;
+  border-radius: 0; border-bottom: 1px solid var(--border); gap: 14px;
+}
+.case-workspace .shipment-facts .shipment-products { grid-column: span 2; }
+.case-workspace .shipment-facts dd { margin-top: 4px; }
+.delivery-check, .case-handoff {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 20px;
+}
+.delivery-check { background: #f6f8fd; }
+.delivery-check small { display: block; color: var(--muted); font-size: 11px; }
+.delivery-check strong { display: block; margin-top: 3px; font-size: 13px; overflow-wrap: anywhere; }
+.delivery-check button, .case-handoff button { flex: none; padding: 10px 15px; border-radius: 9px; }
+.case-workspace .detail-tabs { margin: 0; padding: 0 20px; gap: 22px; background: white; border-bottom: 1px solid var(--border); }
+.case-workspace .detail-tabs button { padding: 14px 0; border-bottom: 3px solid transparent; border-radius: 0; box-shadow: none; }
+.case-workspace .detail-tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--accent-dark); }
+.case-feed { flex: 1; min-height: 130px; overflow: auto; overscroll-behavior: contain; padding: 18px 20px; }
+.case-event { width: fit-content; max-width: 90%; margin-bottom: 16px; }
+.case-event header { display: flex; align-items: baseline; gap: 10px; font-size: 12px; text-transform: capitalize; }
+.case-event time { color: var(--muted); font-size: 11px; text-transform: none; }
+.case-event p { margin: 6px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 14px; line-height: 1.5; }
+.messages .case-event p { background: #f0f3fa; padding: 10px 14px; border-radius: 3px 15px 15px; }
+.messages .case-event:is(.staff,.assistant,.reminder) { margin-left: auto; }
+.messages .case-event:is(.staff,.assistant,.reminder) header { justify-content: flex-end; }
+.messages .case-event:is(.staff,.assistant,.reminder) p { background: #eaefff; border-radius: 15px 3px 15px 15px; }
+.messages .case-event.staff p { background: #e1f5ed; }
+.case-feed.timeline .case-event { border-left: 2px solid #c7d2ff; padding-left: 14px; }
+.case-handoff { border-top: 1px solid var(--border); background: #f7f9fd; }
+.case-handoff .dispatch-help { margin: 0; line-height: 1.5; }
+@media (max-width: 480px) {
+  .dispatch-drawer .case-workspace .shipment-facts { grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px; }
+  .case-workspace .shipment-facts .shipment-products { grid-column: auto; }
+  .case-workspace .detail-heading, .delivery-check, .case-handoff, .case-feed { padding: 12px; }
+  .delivery-check button, .case-handoff button { padding: 9px; font-size: 12px; }
+}

@@ -26,7 +26,7 @@ def conversation_view(request, token, after=None):
     return chat_view(request.app.state.agent.db_path, token, tenant_hash(key), after=after, awb=awb, defaults=request.app.state.agent.brand_defaults)
 
 
-def chat_view(db_path, token, tenant, *, after=None, awb=None, defaults=None):
+def chat_view(db_path, token, tenant, *, after=None, awb=None, defaults=None, mark_reminders=False):
     with closing(open_database(db_path)) as database:
         row = database.execute(
             """SELECT c.id, n.reason_code, n.awb, n.tms_payload FROM conversation_tokens t
@@ -57,7 +57,12 @@ def chat_view(db_path, token, tenant, *, after=None, awb=None, defaults=None):
                 """SELECT id, actor, text FROM conversation_history WHERE conversation_id = ?
                    AND id > ? AND actor IN ('staff', 'reminder') ORDER BY id""", (conversation, after),
             ).fetchall()
-        messages = [{"role": "assistant" if actor == "reminder" else actor, "text": text} for _, actor, text in history]
+        messages = []
+        for _, actor, text in history:
+            message = {"role": "assistant" if actor == "reminder" else actor, "text": text}
+            if mark_reminders and actor == "reminder":
+                message["reminder"] = True
+            messages.append(message)
         cursor = history[-1][0] if history else after or 0
         if after is not None:
             return {"state": state, "messages": messages, "cursor": cursor}

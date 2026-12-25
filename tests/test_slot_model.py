@@ -134,3 +134,32 @@ class SlotModelTest(unittest.TestCase):
         with patch("app.agent.llm.httpx.post", side_effect=httpx.ConnectError("unavailable")):
             with self.assertRaisesRegex(SlotModelError, "OpenAI could not be reached"):
                 parser.parse_slot("Kal shaam", date(2026, 12, 23), model)
+
+
+class ProviderFallbackTest(unittest.TestCase):
+    def test_throttle_records_both_attempts_and_skips_cooling_primary(self):
+        model = configured_slot_model({
+            "LLM_PROVIDER": "groq", "LLM_FALLBACK_PROVIDER": "gemini",
+            "GROQ_API_KEY": "fake", "GEMINI_API_KEY": "fake",
+        })
+        primary, backup = model.clients
+        usage = Mock()
+        response = httpx.Response(429, headers={"Retry-After": "60"},
+                                  request=httpx.Request("POST", primary.endpoint))
+        with patch("app.agent.llm.httpx.post", return_value=response) as post, \
+                patch.object(backup, "_request_json", return_value=(1, "evening")):
+            for _ in range(2):
+                self.assertEqual(model.extract("tomorrow evening", record_usage=usage), (1, "evening"))
+            post.assert_called_once()
+            self.assertEqual([(call.args[0], call.args[6]) for call in usage.call_args_list],
+                             [("groq", False), ("gemini", True), ("gemini", True)])
+
+    def test_auth_failure_does_not_switch(self):
+        model = configured_slot_model({
+            "LLM_PROVIDER": "gemini", "LLM_FALLBACK_PROVIDER": "groq",
+            "GROQ_API_KEY": "fake", "GEMINI_API_KEY": "fake",
+        })
+        with patch("app.agent.llm.httpx.post", return_value=httpx.Response(401)) as post:
+            with self.assertRaises(GeminiError):
+                model.extract("tomorrow")
+            post.assert_called_once()

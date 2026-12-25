@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, SecretStr
 from app.agent import brand_config, languages, states
 from app.api.customer import CustomerReply, chat_reply, chat_view
 from app.db import ai_usage, repo
+from app.worker.reminders import handoff
 from app.db.schema import open_database
 from app.tms.client import TmsClient, TmsError
 from app.worker.ndr_sync import queue_sync, sync_status
@@ -60,7 +61,8 @@ CASE_QUERY = """
            json_extract(n.tms_payload, '$.address.city') AS city,
            json_extract(n.tms_payload, '$.attempt_no') AS attempt_no,
            json_extract(n.tms_payload, '$.attempted_at') AS attempted_at,
-           handoff.created_at AS handoff_at,
+           handoff.created_at AS handoff_at, handoff.text AS handoff_reason,
+           substr(voice.text, 34) AS call_phase,
            confirmed.created_at AS resolved_at, d.status AS delivery_status,
            CASE WHEN stopped.kind IS NOT NULL THEN 'stopped'
                 WHEN EXISTS (SELECT 1 FROM chat_messages m WHERE m.conversation_id = c.id AND m.kind = 'abuse_closed') THEN 'guardrails'
@@ -69,9 +71,12 @@ CASE_QUERY = """
                 WHEN job.state = 'verified' THEN 'resolved'
                 WHEN job.state = 'failed' THEN 'needs_staff'
                 WHEN job.state = 'pending' THEN 'verifying'
-                WHEN reminder.kind IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM conversation_history h WHERE h.conversation_id = c.id AND h.actor = 'customer'
-                ) THEN 'reminded'
+                WHEN voice.kind IS NOT NULL THEN 'calling'
+                WHEN last_turn.actor IN ('assistant', 'reminder')
+                     AND last_turn.created_at <= datetime('now', '-15 seconds')
+                     AND EXISTS (SELECT 1 FROM conversation_history h
+                                 WHERE h.conversation_id=c.id AND h.actor='customer') THEN 'call_due'
+                WHEN reminder.kind IS NOT NULL AND last_turn.actor='reminder' THEN 'reminded'
                 WHEN c.id IS NULL AND n.tms_status = 'closed' THEN 'closed'
                 WHEN c.id IS NULL THEN 'not_contacted'
                 ELSE 'open' END AS state,
@@ -88,6 +93,10 @@ CASE_QUERY = """
     LEFT JOIN chat_messages stopped ON stopped.conversation_id = c.id AND stopped.kind = 'customer_stop'
     LEFT JOIN chat_messages takeover ON takeover.conversation_id = c.id AND takeover.kind = 'ops_takeover'
     LEFT JOIN chat_messages handoff ON handoff.conversation_id = c.id AND handoff.kind = 'ops_handoff'
+    LEFT JOIN conversation_history last_turn ON last_turn.id = (
+        SELECT MAX(h.id) FROM conversation_history h WHERE h.conversation_id=c.id
+    )
+    LEFT JOIN chat_messages voice ON voice.conversation_id = c.id AND voice.kind = 'voice_call'
     LEFT JOIN chat_messages reminder ON reminder.conversation_id = c.id AND reminder.kind = 'reminder'
     WHERE n.tenant_hash = ?
 """
@@ -227,7 +236,7 @@ def scenario_call(token: str, body: VoiceEvent, request: Request):
             allowed = {"ringing": ("answered", "missed", "declined"), "answered": ("ended",)}
             if body.event not in allowed.get(phase, ()):
                 raise HTTPException(409, "The call has already moved on.")
-        elif body.event != "ringing" or repo.read_message(database, cid, "reminder"):
+        elif body.event != "ringing":
             raise HTTPException(409, "This reminder is unavailable.")
 
         if body.event in ("ringing", "answered"):
@@ -240,7 +249,7 @@ def scenario_call(token: str, body: VoiceEvent, request: Request):
                 """SELECT actor, created_at <= datetime('now', '-15 seconds') FROM conversation_history
                    WHERE conversation_id=? ORDER BY id DESC LIMIT 1""", (cid,),
             ).fetchone()
-            if not last or last[0] != "assistant" or not last[1]:
+            if not last or last[0] not in ("assistant", "reminder") or not last[1]:
                 raise HTTPException(409, "Wait for 15 seconds without a customer reply.")
         database.execute(
             """INSERT INTO chat_messages (conversation_id, kind, text) VALUES (?, 'voice_call', ?)
@@ -248,6 +257,10 @@ def scenario_call(token: str, body: VoiceEvent, request: Request):
             (cid, body.call_id + ":" + body.event),
         )
         repo.record(database, cid, "voice_" + body.event, VOICE_DETAIL[body.event])
+        if body.event in ("missed", "declined", "ended") and states.current_state(database, cid, reason) in (
+            states.AWAITING_REPLY, states.AWAITING_CONFIRMATION,
+        ):
+            handoff(database, cid, "no_reply", VOICE_DETAIL[body.event] + ". Delivery still unresolved.")
         return {"event": body.event}
 
 
@@ -264,7 +277,7 @@ def scenario_message(token: str, body: CustomerReply, request: Request):
 @router.get("/scenarios/{token}/updates")
 def scenario_updates(token: str, request: Request, after: int = 0):
     with staff_database(request) as (_, tenant):
-        return chat_view(request.app.state.agent.db_path, token, tenant, after=max(0, after))
+        return chat_view(request.app.state.agent.db_path, token, tenant, after=max(0, after), mark_reminders=True)
 
 
 def load_case(database, tenant, case_id):
@@ -616,6 +629,20 @@ def audit_detail(case_id: int, request: Request):
             message["text"] = re.sub(r"https?://\S+", "[link hidden]", message["text"], flags=re.I)
         return {**dict(case), "events": events, "messages": messages,
                 "calls": usage["calls"], "spend": usage["estimated_cost_inr"], "unknown": usage["unknown"]}
+
+
+@router.get("/cases/{case_id}/chat")
+def resume_chat(case_id: int, request: Request):
+    with staff_database(request) as (database, tenant):
+        case = load_case(database, tenant, case_id)
+        if case["state"] not in ("call_due", "reminded"):
+            raise HTTPException(409, "This case is no longer waiting for a call.")
+        token = database.execute("SELECT token FROM conversation_tokens WHERE conversation_id=?", (case_id,)).fetchone()[0]
+        agent = request.app.state.agent
+        chat = chat_view(agent.db_path, token, tenant, defaults=agent.brand_defaults, mark_reminders=True)
+        chat["case_id"] = case_id
+        chat["order_brand"] = languages.order_label({"brand": json.loads(repo.lookup_conversation(database, token)[3]).get("brand")})
+        return chat
 
 
 @router.get("/cases/{case_id}")

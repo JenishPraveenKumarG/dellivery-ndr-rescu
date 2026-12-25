@@ -22,9 +22,9 @@ const verifiedSummary = {
 
 type Scenario = typeof scenarios[number]
 type Stage = 'awaiting_reply' | 'awaiting_confirmation' | 'pending' | 'verified' | 'failed' | 'stopped' | 'guardrails' | 'staff'
-type Message = { role: 'assistant' | 'customer' | 'staff'; text: string }
+type Message = { reminder?: boolean; role: 'assistant' | 'customer' | 'staff'; text: string }
 type Reply = { reply_language?: string; state: Stage; messages: Message[]; needs_time?: boolean }
-type Chat = Reply & { order_brand?: string; reminded?: boolean; case_id: number; conversation_id: string; openings?: Record<string, string>; awb: string; cursor: number }
+type Chat = Reply & { order_brand?: string; case_id: number; conversation_id: string; openings?: Record<string, string>; awb: string; cursor: number }
 type ScenarioApi = <T>(path: string, body?: object) => Promise<T>
 
 const labels: Record<Stage, string> = {
@@ -38,6 +38,7 @@ function MessageText({ text, payment }: { text: string; payment: boolean }) {
 }
 
 function suggestions(reason: Scenario['reason'], stage: Stage, needsTime?: boolean) {
+  if (stage === 'staff') return []
   if (stage === 'pending') return [['Check update', 'yes']]
   if (stage === 'awaiting_confirmation') {
     if (reason === 'COD_NOT_READY') return [['Switch to online payment', 'yes']]
@@ -51,7 +52,7 @@ function suggestions(reason: Scenario['reason'], stage: Stage, needsTime?: boole
   return times.map(time => [time, time])
 }
 
-function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id: number) => void; scenario: Scenario; api: ScenarioApi; active: boolean; onBack: () => void }) {
+function ScenarioRun({ scenario, api, active, onBack, onAudit, resumeId }: { resumeId?: number; onAudit: (id: number) => void; scenario: Scenario; api: ScenarioApi; active: boolean; onBack: () => void }) {
   const [chat, setChat] = useState<Chat | null>(null)
   const language = useChatLanguage(chat?.conversation_id)
   const chips = quickReply(language.language, chat?.reply_language)
@@ -67,7 +68,9 @@ function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id:
     setLoading(true)
     setNotice('')
     try {
-      const next = await api<Chat>('/scenarios', { reason: scenario.reason })
+      const next = resumeId && !chat
+        ? await api<Chat>('/cases/' + resumeId + '/chat')
+        : await api<Chat>('/scenarios', { reason: scenario.reason })
       cursor.current = next.cursor
       setChat(next)
       setDraft('')
@@ -96,7 +99,7 @@ function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id:
         cursor.current = update.cursor
         if (update.messages.length || update.state !== chat.state) {
           setChat(current => current?.conversation_id === id
-            ? { ...current, reminded: current.reminded || update.messages.some(message => message.role === 'assistant'), state: update.state, messages: [...current.messages, ...update.messages] } : current)
+            ? { ...current, state: update.state, messages: [...current.messages, ...update.messages] } : current)
         }
       } catch {
         // The next refresh can recover staff replies and reminders.
@@ -127,6 +130,8 @@ function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id:
     }
   }
 
+  const lastQuestion = chat?.messages.findLastIndex(message => message.role === 'assistant' && !message.reminder) ?? -1
+  const followUp = chat?.messages.some(message => message.role === 'customer') ?? false
   const finished = chat && ['verified', 'stopped', 'guardrails', 'failed'].includes(chat.state)
   function sendSuggestion(label: string, value: string) {
     const display = value === 'yes' && chat?.state !== 'pending' ? 'Yes' : label
@@ -137,10 +142,11 @@ function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id:
   const actions = chat && (scenario.id === 'stop' && !finished ? [['Send STOP', 'STOP']] : suggestions(scenario.reason, chat.state, chat.needs_time))
   return <div className="scenario-run" data-scenario={scenario.id} hidden={!active}>
     <aside className="scenario-context" aria-label="Scenario details">
-      <button type="button" className="quiet scenario-back" onClick={onBack}>← All scenarios</button>
+      <button type="button" className="quiet scenario-back" onClick={onBack}>← {resumeId ? 'Case queue' : 'All scenarios'}</button>
       <div className="panel scenario-brief">
         <span className="scenario-icon" aria-hidden="true">{scenario.icon}</span>
         <h2>{scenario.name}</h2><p>{scenario.hint}</p>
+        {chat?.state === 'staff' && <p role="status">Automated replies are paused. Delivery support can reply here.</p>}
         {chat && <dl><div><dt>Shipment AWB</dt><dd>{chat.awb}</dd></div>
           <div><dt>Status</dt><dd className={chat.state === 'guardrails' ? 'badge guardrails' : ''}>{labels[chat.state]}</dd></div></dl>}
       </div>
@@ -156,11 +162,12 @@ function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id:
         <span className="scenario-avatar" aria-hidden="true">d</span>
         <div><h2>Dellivery Assistant</h2><small>Delivery support</small></div>
         {chat && !loading && <ScenarioCall key={chat.conversation_id} active={active && chat.state !== 'staff'} sending={sending}
-          waiting={!chat.reminded && !notice && (chat.state === 'awaiting_reply' || chat.state === 'awaiting_confirmation')}
+          waiting={!notice && (chat.state === 'awaiting_reply' || chat.state === 'awaiting_confirmation')}
           reason={scenario.reason} brand={chat.order_brand || ''}
           language={chips.code} turn={chat.messages.length}
-          prompt={chat.messages.at(-1)?.role === 'assistant'
-            ? openingText(chat.messages.at(-1)!.text, chat.messages.length - 1, language.language, chat.openings) : ''}
+          followUp={followUp}
+          prompt={lastQuestion >= 0
+            ? openingText(chat.messages[lastQuestion].text, lastQuestion, language.language, chat.openings) : ''}
           record={body => api('/scenarios/' + chat.conversation_id + '/call', body)}
           reply={text => send(text)} onBusy={setInCall} />}
         <ChatLanguage {...language} disabled={inCall || sending || loading || !chat} />
@@ -176,7 +183,7 @@ function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id:
         {sending && !loading && <span className="scenario-typing" role="status">Dellivery is replying…</span>}
         {loading && <span className="scenario-day" role="status">Finding an unused sandbox case…</span>}
         {notice && <p className="error" role="status">{notice}</p>}
-        {(!chat || finished) && !loading && !inCall && <button type="button" className="scenario-next" onClick={() => void loadNext()}>Find next case ↗</button>}
+        {!resumeId && (!chat || finished) && !loading && !inCall && <button type="button" className="scenario-next" onClick={() => void loadNext()}>Find next case ↗</button>}
       </div>
       {chat && !finished && <footer className="scenario-composer">
         <div className="scenario-actions">{actions?.map(([label, value]) =>
@@ -189,6 +196,15 @@ function ScenarioRun({ scenario, api, active, onBack, onAudit }: { onAudit: (id:
       </footer>}
     </section>
   </div>
+}
+
+export function QueueCall({ caseId, reason, api, back, audit }: {
+  caseId: number; reason: string; api: ScenarioApi; back: () => void; audit: (id: number) => void
+}) {
+  const scenario = scenarios.find(item => item.reason === reason)
+  if (!scenario) return <button onClick={back}>Back to queue</button>
+  return <div className="scenario-workspace"><ScenarioRun scenario={scenario} resumeId={caseId}
+    api={api} active onBack={back} onAudit={audit} /></div>
 }
 
 export function OpsScenarios({ api, active, onAudit }: { onAudit: (id: number) => void; api: ScenarioApi; active: boolean }) {

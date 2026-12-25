@@ -24,6 +24,7 @@ type Props = {
   active: boolean
   waiting: boolean
   sending: boolean
+  followUp: boolean
   turn: number
   reason: string
   brand: string
@@ -41,7 +42,7 @@ function Phone({ down = false }: { down?: boolean }) {
   </svg>
 }
 
-export function ScenarioCall({ active, waiting, sending, turn, prompt, reason, brand, language, record, reply, onBusy }: Props) {
+export function ScenarioCall({ active, waiting, sending, followUp, turn, prompt, reason, brand, language, record, reply, onBusy }: Props) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [seconds, setSeconds] = useState(15)
   const [elapsed, setElapsed] = useState(0)
@@ -150,7 +151,7 @@ export function ScenarioCall({ active, waiting, sending, turn, prompt, reason, b
   function speak(first: boolean) {
     stopMic()
     setHint('')
-    const line = callWords(prompt, first, turn, reason, brand, language)
+    const line = callWords(prompt, first, followUp, reason, brand, language)
     const parts = line.match(/[^.!?।]+[.!?।]*\s*/gu)?.map(part => part.trim()).filter(Boolean) || [line]
     const selected = voices.find(v => v.voiceURI === choice) || voices[0]
     setSpeaking(true)

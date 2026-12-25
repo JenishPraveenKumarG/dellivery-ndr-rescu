@@ -18,9 +18,18 @@ function introduction(language: string, brand: string) {
   return greetings[language] || greetings.en
 }
 
-export function callWords(prompt: string, first: boolean, turn: number, reason: string, brand: string, language: string) {
+const followUpLines: Record<string, string> = {
+  en: 'Thanks for replying in chat. Let’s pick up where we left off.',
+  hi: 'चैट पर जवाब देने के लिए धन्यवाद। चलिए, वहीं से आगे बढ़ते हैं।',
+  hinglish: 'Chat par reply karne ke liye thanks. Wahi se aage badhte hain.',
+  ta: 'சாட்டில் பதில் அளித்ததற்கு நன்றி. நாம் விட்ட இடத்திலிருந்து தொடரலாம்.',
+  te: 'చాట్‌లో స్పందించినందుకు ధన్యవాదాలు. మనం ఆపిన దగ్గర నుంచి కొనసాగిద్దాం.',
+  kn: 'ಚಾಟ್‌ನಲ್ಲಿ ಉತ್ತರಿಸಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದಗಳು. ನಾವು ನಿಲ್ಲಿಸಿದಲ್ಲಿಂದ ಮುಂದುವರಿಯೋಣ.',
+}
+
+export function callWords(prompt: string, first: boolean, followUp: boolean, reason: string, brand: string, language: string) {
   // Introduce the caller once. After chat has progressed, keep the exact outstanding question.
-  const opening = first && turn === 1
+  const opening = first && !followUp
   let text = opening && language === 'en' ? questions[reason] || prompt : prompt
   if (opening && language !== 'en') {
     text = text.replace(/^.*?\([^()]*\)[.।]\s*/u, '')
@@ -39,7 +48,9 @@ export function callWords(prompt: string, first: boolean, turn: number, reason: 
       return date.toLocaleDateString(language === 'hinglish' ? 'en-IN' : language + '-IN',
         { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })
     })
-  return first ? introduction(language, brand) + ' ' + text : text
+  if (!first) return text
+  const bridge = followUp ? (followUpLines[language] || followUpLines.en) + ' ' : ''
+  return introduction(language, brand) + ' ' + bridge + text
 }
 
 export function matchingVoices(lang: string) {

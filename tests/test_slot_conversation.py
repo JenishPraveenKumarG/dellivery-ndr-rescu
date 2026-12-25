@@ -80,10 +80,10 @@ class SlotConversationTest(unittest.TestCase):
             self.assertEqual(client.post(base).json()["conversation_id"], opened["conversation_id"])
             initial = reply("noon")
             self.assertEqual(initial["state"], "awaiting_confirmation")
-            self.assertIn("2026-12-24 (afternoon)", initial["messages"][0]["text"])
+            self.assertIn("Thursday, 24 December in the afternoon", initial["messages"][0]["text"])
 
             changed = reply("Actually, make it tomorrow morning")
-            self.assertIn("2026-12-24 (morning)", changed["messages"][0]["text"])
+            self.assertIn("Thursday, 24 December in the morning", changed["messages"][0]["text"])
             self.assertEqual(writes, [])
 
             with patch("app.agent.llm.GeminiSlotModel.extract", side_effect=GeminiError("Gemini returned HTTP 429.")):
@@ -102,16 +102,16 @@ class SlotConversationTest(unittest.TestCase):
             with patch("app.agent.parser.today_in_india", return_value=date(2026, 12, 25)):
                 self.assertIn("Sunday", reply("yes day after tomorrow")["messages"][0]["text"])
                 reply("tomorrow")
-                self.assertIn("2026-12-26 (afternoon)", reply("after noon")["messages"][0]["text"])
+                self.assertIn("Saturday, 26 December in the afternoon", reply("after noon")["messages"][0]["text"])
                 self.assertEqual(writes, [])
 
             reply("Tomorrow afternoon")
             changed_again = reply("Evening instead")
-            self.assertIn("2026-12-24 (evening)", changed_again["messages"][0]["text"])
+            self.assertIn("Thursday, 24 December in the evening", changed_again["messages"][0]["text"])
             timed = reply("Tomorrow evening after 6")
             self.assertIn("Requested after 18:00 IST. The exact time is not guaranteed.", timed["messages"][0]["text"])
             revised_date = reply("Friday instead")
-            self.assertIn("2026-12-25 (evening)", revised_date["messages"][0]["text"])
+            self.assertIn("Friday, 25 December in the evening", revised_date["messages"][0]["text"])
             self.assertIn("after 18:00", revised_date["messages"][0]["text"])
             verified = reply("yes")
             self.assertEqual(verified["state"], "verified")

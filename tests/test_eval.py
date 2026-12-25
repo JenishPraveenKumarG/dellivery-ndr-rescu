@@ -132,7 +132,7 @@ class EvaluatorTest(unittest.TestCase):
             with patch("app.agent.llm.SlotModel.extract", return_value=(1, "evening")) as extract:
                 prompt = api.post(path, json={"text": "tomorrow evening"}).json()
                 extract.assert_called_once_with("tomorrow evening", today=date(2026, 12, 23), record_usage=ANY)
-            self.assertIn("2026-12-24", prompt["messages"][0]["text"])
+            self.assertIn("Thursday, 24 December", prompt["messages"][0]["text"])
             self.assertEqual(writes, [])
             customer = "/api/customer/conversations"
             view = api.post(customer).json()
@@ -144,11 +144,11 @@ class EvaluatorTest(unittest.TestCase):
             self.assertEqual(customer_result.status_code, 200)
             self.assertEqual(customer_result.json(), {
                 "state": "verified",
-                "messages": [{"role": "assistant", "text": "Your delivery is booked for 2026-12-24 (evening)."}],
+                "messages": [{"role": "assistant", "text": "Your delivery is booked for Thursday, 24 December in the evening."}],
             })
             result = api.post(path, json={"text": "yes"})
             self.assertEqual(result.status_code, 200)
-            self.assertEqual(result.json(), {"messages": [{"text": "Your delivery is booked for 2026-12-24 (evening)."}]})
+            self.assertEqual(result.json(), {"messages": [{"text": "Your delivery is booked for Thursday, 24 December in the evening."}]})
             self.assertEqual(api.post(path, json={"text": "yes"}).json(), result.json())
 
             # Booking removed the NDR from the open feed. Restart with an empty key cache.

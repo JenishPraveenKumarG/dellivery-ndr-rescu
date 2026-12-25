@@ -22,13 +22,16 @@ class ModelPrivacyTest(unittest.TestCase):
     def test_multilingual_scheduling_only_projects_known_words(self):
         for text, expected in [
             ("kal delivery karo please", "kal"),
+            ("Haan chahiye. parso subah mein aa jao bhaiya", "parso subah"),
+            ("Sorry phone band tha. kal shaam ko bhej do", "kal shaam"),
+            ("माफ़ कीजिए, फ़ोन बंद था। कल शाम को भेज दीजिए।", "कल शाम"),
             ("రేపు మధ్యాహ్నం", "రేపు మధ్యాహ్నం"),
             ("ನಾಳೆ ಸಂಜೆ", "ನಾಳೆ ಸಂಜೆ"),
         ]:
             self.assertEqual(parser.scheduling_projection(redact_reply(text)), expected)
 
     def test_address_and_names(self):
-        for value in ["address: 12 Morning Road", "600001", "मेरा नाम कल", "என் பெயர் இன்று",
+        for value in ["address: 12 Morning Road", "600001", "मेरा नाम कल", "mera naam Kal Shaam", "address: parso subah road", "என் பெயர் இன்று",
                       "yes@example.com", "9876543210", "Barack Obama"]:
             with self.subTest(value=value):
                 self.assertFalse(redact_reply(value).strip())

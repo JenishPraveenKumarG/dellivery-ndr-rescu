@@ -2,7 +2,7 @@ import { FinanceWarning } from './finance-warning'
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { OpsOverview, OverviewSkeleton, type OverviewData } from './ops-overview'
-import { OpsScenarios } from './ops-scenarios'
+import { OpsScenarios, QueueCall } from './ops-scenarios'
 import { OpsBrands } from "./ops-brands"
 import { OpsCosts, type Costs } from './ops-costs'
 import { OpsAudit } from './ops-audit'
@@ -12,7 +12,7 @@ declare const __DEMO_USERNAME__: string
 declare const __DEMO_PASSWORD__: string
 
 const statuses: Record<string, string> = {
-  needs_staff: 'Needs staff', staff: 'With staff', open: 'Open', reminded: 'Reminded',
+  call_due: 'Call pending', calling: 'Call in progress', needs_staff: 'Needs staff', staff: 'With staff', open: 'Open', reminded: 'Reminded',
   verifying: 'Verifying', resolved: 'Resolved', stopped: 'Stopped', not_contacted: 'Not contacted',
   guardrails: 'Guardrails blocked', closed: 'Closed in TMS', sample: 'Pilot sample',
 }
@@ -29,7 +29,7 @@ const reasonMarks: Record<string, string> = {
 type Source = 'sandbox' | 'pilot'
 type Case = {
   product?: string | null
-  city?: string | null; attempt_no?: number | null; attempted_at?: string | null; handoff_at?: string | null
+  city?: string | null; attempt_no?: number | null; attempted_at?: string | null; handoff_at?: string | null; handoff_reason?: string; call_phase?: string
   id: number | null; ndr_id: string; awb: string; reason: string | null; state: string; delivery_status: string | null }
 type Entry = { label: string; text: string; created_at: string; tone?: string; key: string }
 type Detail = Case & {
@@ -141,7 +141,7 @@ function CaseQueue({queue, choose, filters, onPage, onSize, loading, shortcuts}:
             <span className="dispatch-attempt">{row.attempt_no == null ? '—' : '#' + row.attempt_no}</span>
             <span className="dispatch-time">{lastAttempt(row.attempted_at)}</span>
             <span className="dispatch-state"><Badge state={row.state}/>{wait && <small>Waiting {wait}</small>}</span>
-            <span className="dispatch-link">{row.state === 'needs_staff' ? 'Review' : row.state === 'staff' ? 'Reply' : 'Open'} <b>›</b></span>
+            <span className="dispatch-link">{row.state === 'needs_staff' ? 'Review' : row.state === 'staff' ? 'Reply' : row.state === 'call_due' ? 'Review call' : 'Open'} <b>›</b></span>
           </button>
         })}
         {!rows.length && <p className="empty">{loading ? 'Loading cases…' : 'No cases match these filters.'}</p>}
@@ -188,23 +188,39 @@ function Badge({ state }: { state: string }) {
   return <span className={`badge ${state}`}>{statuses[state] || state}</span>
 }
 
-function CaseDetail({ detail, close, busy, onAction }: {
+function CaseDetail({ detail, close, busy, onAction, openCall }: {
+  openCall: () => void
   detail: Detail; close: () => void; busy: boolean; onAction: (name: string, body?: object) => Promise<boolean>
 }) {
   const [tab, setTab] = useState<'messages' | 'timeline'>('messages')
-  const [page, setPage] = useState(0)
   const [draft, setDraft] = useState('')
-  const [expanded, setExpanded] = useState<Entry | null>(null)
-  const dialog = useRef<HTMLDialogElement>(null)
-  const { element, size } = useFitRows(68)
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState('')
+  const [checked, setChecked] = useState<{status: string; at: string} | null>(null)
+  const feed = useRef<HTMLDivElement>(null)
+  const status = checked?.status ?? detail.delivery_status
+  const canTakeOver = ['open', 'needs_staff', 'reminded'].includes(detail.state)
+  async function checkDelivery() {
+    setChecking(true)
+    setCheckError('')
+    try {
+      const result = await api<{delivery_status: string}>('/cases/' + detail.id + '/check-delivery', {})
+      setChecked({status: result.delivery_status, at: time(new Date().toISOString().slice(0, -1))})
+    } catch (error) {
+      setCheckError((error as Error).message)
+    } finally {
+      setChecking(false)
+    }
+  }
+  useEffect(() => {
+    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
+  }, [tab, detail.messages.length, detail.timeline.length])
   const entries: Entry[] = tab === 'messages'
     ? detail.messages.map((message, index) => ({
       key: String(index), label: actors[message.actor] || message.actor, tone: message.actor, text: message.text, created_at: message.created_at,
     }))
     : detail.timeline.map(event => ({ key: event.event, label: event.event.replace(/_/g, ' '), text: event.detail, created_at: event.created_at }))
-  const current = Math.min(page, Math.max(0, Math.ceil(entries.length / size) - 1))
-  const end = entries.length - current * size
-  return <section className="panel detail" aria-label="Case details">
+  return <section className="panel detail case-workspace" aria-label="Case details">
     <header className="detail-heading">
       <div className="detail-identity">
         <span className={`case-mark ${detail.reason || ''}`} aria-hidden="true">{reasonMarks[detail.reason || ''] || '·'}</span>
@@ -216,31 +232,46 @@ function CaseDetail({ detail, close, busy, onAction }: {
       </div>
     </header>
     <ShipmentFacts detail={detail}/>
-    <div className="case-actions">
-      {['open', 'needs_staff', 'reminded'].includes(detail.state) &&
-        <button disabled={busy} onClick={() => void onAction('takeover')}>Take over</button>}
-      <button className="secondary" disabled={busy} onClick={() => void onAction('check-delivery')}>Check delivery</button>
-      {detail.delivery_status && <span className="delivery-label">{detail.delivery_status.replace(/_/g, ' ')}</span>}
+    <div className="delivery-check">
+      <div role="status">
+        <small>Delivery status{checked && ' · Checked ' + checked.at}</small>
+        <strong>{status === 'NDR' ? 'Delivery unsuccessful (NDR)' : status?.replace(/_/g, ' ') || 'Unchecked'}</strong>
+      </div>
+      <button type="button" className="secondary" disabled={busy || checking} onClick={checkDelivery}>
+        {checking ? 'Checking…' : 'Check delivery'}
+      </button>
     </div>
-    <p className="dispatch-help">{detail.state === 'staff' ? 'You control this conversation. Automated replies are paused.'
-      : detail.state === 'needs_staff' ? 'Take over to respond to the customer. The assistant is paused.'
-      : detail.state === 'verifying' ? 'Waiting for delivery system verification.'
-      : ['open','reminded'].includes(detail.state) ? 'Taking over pauses automated replies and reminders.' : 'This conversation is read only.'}</p>
+    {checkError && <p role="alert" className="error">{checkError}</p>}
     <nav className="detail-tabs" aria-label="Case views">
-      <button type="button" aria-pressed={tab === 'messages'} onClick={() => { setTab('messages'); setPage(0) }}>Conversation</button>
-      <button type="button" aria-pressed={tab === 'timeline'} onClick={() => { setTab('timeline'); setPage(0) }}>Timeline</button>
+      <button type="button" aria-pressed={tab === 'messages'} onClick={() => { setTab('messages') }}>Conversation</button>
+      <button type="button" aria-pressed={tab === 'timeline'} onClick={() => { setTab('timeline') }}>Timeline</button>
     </nav>
-    <div className="detail-entries" ref={element}>
-      {entries.slice(Math.max(0, end - size), end).reverse().map(entry =>
-        <button type="button" key={entry.key} className={`entry ${entry.tone ?? ''}`}
-          onClick={() => { setExpanded(entry); dialog.current?.showModal() }}>
-          <span className="entry-avatar" aria-hidden="true">{tab === 'timeline' ? '·' : entry.label.charAt(0)}</span>
-          <span className="entry-content"><span><strong>{entry.label}</strong><time>{time(entry.created_at)}</time></span>
-            <span className="entry-text">{entry.text}</span></span>
-        </button>)}
+    <div className={'case-feed ' + tab} ref={feed}>
+      {entries.map((entry, index) =>
+        <article key={index} className={'case-event ' + (entry.tone || '')}>
+          <header><strong>{entry.label}</strong><time>{time(entry.created_at)}</time></header>
+          <p>{entry.text}</p>
+        </article>)}
       {!entries.length && <p className="empty">Nothing recorded yet.</p>}
     </div>
-    <Pager count={entries.length} size={size} page={current} onPage={setPage} label={tab} />
+    <div className="case-handoff">
+      <div>
+      {detail.state === 'needs_staff' && <strong>{detail.handoff_reason === 'brand_policy' ? 'Brand requires staff review'
+        : detail.call_phase === 'missed' ? 'Customer missed the call'
+        : detail.call_phase === 'declined' ? 'Customer declined the call'
+        : detail.call_phase ? 'Call ended without a resolution'
+        : detail.handoff_reason === 'no_reply' ? 'No reply after the reminder' : 'Delivery update failed'}</strong>}
+    <p className="dispatch-help">{detail.state === 'call_due' ? 'Customer replied but the delivery is unresolved. Open the chat to call.'
+      : detail.state === 'reminded' ? 'No reply after the reminder. Open the chat to call.'
+      : detail.state === 'calling' ? 'A browser call is in progress.'
+      : detail.state === 'staff' ? 'You control this conversation. Automated replies are paused.'
+      : detail.state === 'needs_staff' ? 'Assistant paused. Take over to reply to the customer.'
+      : detail.state === 'verifying' ? 'Waiting for delivery system verification.'
+      : detail.state === 'open' ? 'Taking over pauses automated replies and reminders.' : 'This conversation is read only.'}</p>
+      </div>
+      {['call_due', 'reminded'].includes(detail.state) && <button onClick={openCall}>Open call</button>}
+      {canTakeOver && <button disabled={busy} onClick={() => void onAction('takeover')}>Take over</button>}
+    </div>
     {detail.state === 'staff' && <form className="reply" onSubmit={async event => {
       event.preventDefault()
       if (!draft.trim()) return
@@ -249,11 +280,6 @@ function CaseDetail({ detail, close, busy, onAction }: {
       <input aria-label="Reply to customer" value={draft} onChange={event => setDraft(event.target.value)} placeholder="Reply to customer…" maxLength={600} />
       <button disabled={busy || !draft.trim()}>Send reply</button>
     </form>}
-    <dialog ref={dialog} className="entry-dialog" onClose={() => setExpanded(null)}>
-      {expanded && <><div className="panel-heading"><h2>{expanded.label}</h2>
-        <button type="button" className="quiet" onClick={() => dialog.current?.close()}>Close</button></div>
-        <time>{time(expanded.created_at)}</time><p>{expanded.text}</p></>}
-    </dialog>
   </section>
 }
 
@@ -426,14 +452,19 @@ function Ops() {
   }, [capacity])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [callCase, setCallCase] = useState<Detail | null>(null)
   const [reload, setReload] = useState(0)
+
+  useEffect(() => {
+    if (view !== 'scenarios') setCallCase(null)
+  }, [view])
 
   const filterKey = new URLSearchParams({ source, state, reason, search }).toString()
   const queryKey = `${filterKey}&page=${page}&page_size=${capacity}`
   const queue = queueResult?.key === queryKey ? queueResult.data : null
   const options = queueResult?.data.filters
   const counts = queueResult?.data.state_counts ?? {}
-  const priorities = ['needs_staff','staff','verifying','not_contacted','open','reminded','guardrails','stopped','resolved','closed']
+  const priorities = ['needs_staff','call_due','staff','verifying','not_contacted','open','reminded','guardrails','stopped','resolved','closed']
     .filter(key => counts[key]).slice(0,4)
   const byReason = priorities.length < 2
   const shortcuts = byReason ? Object.keys(queueResult?.data.reason_counts ?? {}) : priorities
@@ -617,15 +648,18 @@ function Ops() {
               ? <ShipmentDetail detail={detail} close={close} busy={busy}
                   start={() => caseAction('/shipment/start', {ndr_id: detail.ndr_id}, 'Sandbox chat started. The assistant sent the opening message.')} />
               : <CaseDetail key={detail.ndr_id} detail={detail} close={close} busy={busy}
+                  openCall={() => { setCallCase(detail); close(); setView('scenarios') }}
                   onAction={(name, body) => caseAction('/cases/' + detail.id + '/' + name, body,
-                    name === 'takeover' ? 'Assistant paused. You can now reply.' : name === 'messages' ? 'Staff reply sent.' : 'Shipment status refreshed.')} />)
+                    name === 'takeover' ? 'Assistant paused. You can now reply.' : 'Staff reply sent.')} />)
               : <div className="detail-placeholder"><h2>{error ? 'Case unavailable' : 'Opening case…'}</h2>
                 <button className="quiet" onClick={close}>Back to queue</button></div>}
           </CaseDrawer>}
         </>}
       {view === 'audit' && <OpsAudit key={auditCase ?? 'all'} api={api} initial={auditCase} reasons={reasons}
         expired={() => setSignedIn(false)} costs={id => { showCosts(); setConversation(id) }}/>}
-      <OpsScenarios onAudit={showAudit} api={api} active={view === 'scenarios'} />
+      {callCase && view === 'scenarios' && <QueueCall caseId={callCase.id!} reason={callCase.reason || ''}
+        api={api} back={() => { setCallCase(null); setView('queue') }} audit={showAudit} />}
+      <OpsScenarios onAudit={showAudit} api={api} active={view === 'scenarios' && !callCase} />
       <footer className="workspace-copyright">© 2026 Dellivery</footer>
     </main>
   </div>

@@ -339,7 +339,14 @@ class OpsTest(unittest.TestCase):
 
             with closing(open_database(db_path)) as database, database:
                 database.execute("UPDATE chat_messages SET created_at = datetime('now', '-1 hour') WHERE kind = 'reminder'")
+                database.execute("UPDATE conversation_history SET created_at = datetime('now', '-1 hour') WHERE actor = 'reminder'")
             check_reminders(db_path, tenant, 30, 30)
+            self.assertEqual(client.get(case).json()["state"], "reminded")
+            self.assertEqual(client.get(case + "/chat").json()["conversation_id"], opened["conversation_id"])
+            conversation = opened["conversation_id"]
+            for event in ("ringing", "missed"):
+                client.post(f"/api/ops/scenarios/{conversation}/call",
+                            json={"event": event, "call_id": "a"*32}).raise_for_status()
             self.assertEqual(client.get(case).json()["state"], "needs_staff")
             response = client.post(f"{path}/messages", json={"text": "tomorrow evening"})
             self.assertEqual(response.json(), {"state": "staff", "messages": []})
@@ -352,7 +359,7 @@ class OpsTest(unittest.TestCase):
             self.assertEqual(client.get(f"{path}/updates", params={"after": staff_update["cursor"]}).json()["messages"], [])
             detail = client.get(case).json()
             self.assertEqual([item["actor"] for item in detail["messages"]], ["assistant", "reminder", "customer", "staff"])
-            self.assertEqual([item["event"] for item in detail["timeline"]], ["first_message", "reminder_sent", "ops_handoff", "ops_takeover"])
+            self.assertEqual([item["event"] for item in detail["timeline"]], ["first_message", "reminder_sent", "voice_ringing", "voice_missed", "ops_handoff", "ops_takeover"])
 
             shipment_status = "DELIVERED"
             self.assertEqual(client.post(f"{case}/check-delivery").json(), {"delivery_status": "DELIVERED"})
