@@ -3,8 +3,10 @@ import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 
 const assets = new Map([
-  ['/', ['start.html', 'text/html; charset=utf-8']],
-  ['/chat', ['index.html', 'text/html; charset=utf-8']],
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/architecture', ['architecture.html', 'text/html; charset=utf-8']],
+  ['/assets/architecture.css', ['assets/architecture.css', 'text/css; charset=utf-8']],
+  ['/chat', ['chat.html', 'text/html; charset=utf-8']],
   ['/ops', ['ops.html', 'text/html; charset=utf-8']],
   ['/assets/chat.js', ['assets/chat.js', 'text/javascript; charset=utf-8']],
   ['/assets/chat.css', ['assets/chat.css', 'text/css; charset=utf-8']],

@@ -5,8 +5,9 @@ import { build, context } from 'esbuild'
 const root = fileURLToPath(new URL('.', import.meta.url))
 const watch = process.argv.includes('--watch')
 await mkdir(new URL('dist/', import.meta.url), { recursive: true })
-await copyFile(new URL('index.html', import.meta.url), new URL('dist/index.html', import.meta.url))
+await copyFile(new URL('index.html', import.meta.url), new URL('dist/chat.html', import.meta.url))
 await copyFile(new URL('ops.html', import.meta.url), new URL('dist/ops.html', import.meta.url))
+await copyFile(new URL('architecture.html', import.meta.url), new URL('dist/architecture.html', import.meta.url))
 const { PUBLIC_DEMO_USERNAME, PUBLIC_DEMO_PASSWORD } = process.env
 if (Boolean(PUBLIC_DEMO_USERNAME) !== Boolean(PUBLIC_DEMO_PASSWORD)) {
   throw new Error('Set both public demo credentials to show them on the landing page.')
@@ -23,7 +24,7 @@ const demoAccess = PUBLIC_DEMO_USERNAME
           </aside>`
   : '<p class="demo-access">Judging the demo? Sign in with the username and password included with the submission.</p>'
 const landing = await readFile(new URL('start.html', import.meta.url), 'utf8')
-await writeFile(new URL('dist/start.html', import.meta.url), landing.replace('<!-- demo-credentials -->', () => demoAccess))
+await writeFile(new URL('dist/index.html', import.meta.url), landing.replace('<!-- demo-credentials -->', () => demoAccess))
 await mkdir(new URL('dist/assets/', import.meta.url), { recursive: true })
 const images = await readdir(new URL('assets/', import.meta.url))
 for (const image of images.filter(name => /^landing-[a-z-]+\.jpg$/.test(name))) {
@@ -32,7 +33,7 @@ for (const image of images.filter(name => /^landing-[a-z-]+\.jpg$/.test(name))) 
 
 const options = {
   absWorkingDir: root,
-  entryPoints: { chat: 'src/main.tsx', ops: 'src/ops.tsx', landing: 'src/landing.css' },
+  entryPoints: { chat: 'src/main.tsx', ops: 'src/ops.tsx', landing: 'src/landing.css', architecture: 'src/architecture.css' },
   outdir: 'dist/assets',
   bundle: true,
   minify: !watch,

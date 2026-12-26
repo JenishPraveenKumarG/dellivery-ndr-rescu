@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dellivery · System architecture</title>
+  <link rel="stylesheet" href="/assets/landing.css">
+  <link rel="stylesheet" href="/assets/architecture.css">
+</head>
+<body>
+  <header class="site-header shell">
+    <a class="site-brand" href="/" aria-label="Dellivery home"><span aria-hidden="true">d</span>dellivery.</a>
+    <nav aria-label="Main navigation">
+      <a href="/">← Overview</a>
+      <a class="sign-in" href="/ops">Launch demo <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main class="shell architecture">
+    <p class="eyebrow">System architecture</p>
+    <h1>From missed delivery to <em>verified booking.</em></h1>
+    <p class="intro">Follow a customer who missed the courier and wants another delivery on Monday evening. <a href="#core">See the agent flow ↓</a></p>
+    <section class="map" aria-label="Interactive reattempt flow">
+      <div class="route" role="group" aria-label="Select a delivery step">
+        <button aria-pressed="true" aria-controls="intake"><small>01 · TMS</small>Failed attempt</button>
+        <button aria-pressed="false" aria-controls="agent"><small>02 · Railway</small>Delivery agent</button>
+        <button aria-pressed="false" aria-controls="chat"><small>03 · Vercel</small>Customer chat</button>
+        <button aria-pressed="false" aria-controls="booking"><small>04 · Railway</small>Booking</button>
+        <button aria-pressed="false" aria-controls="audit"><small>05 · TMS</small>Verification</button>
+      </div>
+      <div class="details" aria-live="polite">
+        <article id="intake">
+          <div><h2>One case per failed attempt</h2>
+          <p>The transport management system (TMS) records a missed delivery. A webhook alerts the backend. Polling catches missed events.</p></div>
+          <aside><strong>Duplicate event</strong>FastAPI checks the event ID within the tenant. When the same event arrives twice, the queue keeps one case.</aside>
+        </article>
+        <article id="agent" hidden>
+          <div><h2>The agent asks about availability</h2>
+          <p>The agent asks when to try again. It checks for opt-outs and abuse, then masks personal details before calling the LLM gateway.</p></div>
+          <aside><strong>Customer control</strong>STOP ends outreach. If the customer needs help, staff can take over the conversation and pause automated replies.</aside>
+        </article>
+        <article id="chat" hidden>
+          <div><h2>The customer picks a slot</h2>
+          <p>Chat and calls share a history. Sunday is unavailable, so the agent offers Monday. “Yes, that works” selects Monday. The agent asks for a time.</p></div>
+          <aside><strong>Customer confirmation</strong>“Can we deliver on Monday in the evening?” The customer confirms both the date and time.</aside>
+        </article>
+        <article id="booking" hidden>
+          <div><h2>One confirmed booking</h2>
+          <p>The backend saves the confirmed slot and a unique request key in SQLite. It limits calls to the TMS and waits before retrying temporary failures.</p></div>
+          <aside><strong>Lost response</strong>If the TMS accepts the request but the response gets lost, the same key prevents a duplicate booking.</aside>
+        </article>
+        <article id="audit" hidden>
+          <div><h2>Check the shipment again</h2>
+          <p>The backend checks the new slot against the TMS shipment record. Staff can review the conversation and verification result in Case audit.</p></div>
+          <aside><strong>Outcome tracking</strong>The dashboard counts a rescue only when the TMS confirms delivery.</aside>
+        </article>
+      </div>
+      <div class="controls"><span id="position">Step 1 of 5</span><button id="advance">Next step →</button></div>
+    </section>
+    <section id="core" aria-labelledby="flow-title">
+      <p class="eyebrow">Inside the backend</p>
+      <h2 id="flow-title">How the agent handles a reply</h2>
+      <p class="intro">Follow a booking from the customer’s reply to the shipment record. The branches show when the agent calls a model or asks staff for help.</p>
+      <div class="diagram">
+        <div class="entry">Customer reply <span>Chat or browser call</span></div>
+        <div class="layer">
+          <div class="node primary">
+            <h3>Input guardrails</h3>
+            <p>Check for STOP, abuse and delivery concerns. Mask personal details before model calls.</p>
+          </div>
+          <div class="node exit left">
+            <h3>Stop or redirect</h3>
+            <p>STOP opts out. Abuse can close the chat. An unrelated question gets a delivery prompt.</p>
+          </div>
+          <div class="node model right">
+            <h3>LLM gateway</h3>
+            <p>Gemini handles topic checks, intent extraction and drafting. Groq can take over on retryable errors when configured as the fallback.</p>
+          </div>
+        </div>
+        <div class="layer">
+          <div class="node primary">
+            <h3>Conversation rules</h3>
+            <p>Check brand permissions, available dates and the customer’s confirmation against the saved conversation.</p>
+          </div>
+          <div class="node left">
+            <h3>Ask the customer</h3>
+            <p>If only Monday is agreed, ask for a time. Confirm the full slot before booking.</p>
+          </div>
+          <div class="node staff right">
+            <h3>Staff review</h3>
+            <p>A change to a different destination pauses automation. Staff can inspect and approve the new address.</p>
+          </div>
+        </div>
+        <div class="layer">
+          <div class="node primary">
+            <h3>Confirmed action</h3>
+            <p>Save the request in SQLite. Reuse its idempotency key when retrying a TMS update.</p>
+          </div>
+          <div class="node right">
+            <h3>Case audit</h3>
+            <p>Operations staff can trace the customer’s reply, the write attempt and the verification result.</p>
+          </div>
+        </div>
+        <div class="entry outcome">TMS verification <span>Read back the shipment</span></div>
+      </div>
+    </section>
+    <section class="stack" aria-label="Deployment">
+      <div><h2>Vercel</h2><p>Vercel hosts the React console and chat, then forwards API calls to Railway.</p></div>
+      <div><h2>Railway</h2><p>FastAPI runs the conversation rules, reminders and retries. SQLite stores cases and sessions on a persistent volume.</p></div>
+      <div><h2>Models &amp; TMS</h2><p>The gateway tracks tokens, latency and estimated cost for each model call. The TMS stores shipment status and delivery updates.</p></div>
+    </section>
+  </main>
+  <script>
+    const steps = Array.from(document.querySelectorAll('.route button'))
+    const advance = document.getElementById('advance')
+    let current = 0
+    function selectStep(index) {
+      current = index
+      steps.forEach((button, i) => {
+        button.setAttribute('aria-pressed', String(index === i))
+        document.getElementById(button.getAttribute('aria-controls')).hidden = index !== i
+      })
+      document.getElementById('position').textContent = 'Step ' + (index + 1) + ' of ' + steps.length
+      advance.textContent = index === steps.length - 1 ? 'Restart ↺' : 'Next step →'
+    }
+    steps.forEach((button, index) => button.addEventListener('click', () => selectStep(index)))
+    advance.addEventListener('click', () => selectStep((current + 1) % steps.length))
+  </script>
+</body>
+</html>

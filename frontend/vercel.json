@@ -1,0 +1,10 @@
+{
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/architecture", "destination": "/architecture.html" },
+    { "source": "/chat", "destination": "/chat.html" },
+    { "source": "/ops", "destination": "/ops.html" },
+    { "source": "/api/:path*", "destination": "https://backend-production-b0b18d0e.up.railway.app/api/:path*" },
+    { "source": "/health", "destination": "https://backend-production-b0b18d0e.up.railway.app/health" }
+  ]
+}

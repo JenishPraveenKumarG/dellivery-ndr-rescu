@@ -11,7 +11,7 @@ test('only explicit public demo credentials can enter the browser build', async 
   t.after(() => rm(root, { recursive: true, force: true }))
   const frontend = join(root, 'frontend')
   await mkdir(frontend)
-  for (const name of ['build.mjs', 'index.html', 'ops.html', 'start.html']) {
+  for (const name of ['build.mjs', 'index.html', 'ops.html', 'start.html', 'architecture.html']) {
     await copyFile(new URL(name, import.meta.url), join(frontend, name))
   }
   for (const name of ['assets', 'src', 'node_modules']) {
@@ -24,7 +24,7 @@ test('only explicit public demo credentials can enter the browser build', async 
   assert.notEqual(build({ PUBLIC_DEMO_USERNAME: demo.PUBLIC_DEMO_USERNAME }).status, 0)
   for (const settings of [demo, {}]) {
     assert.equal(build(settings).status, 0)
-    for (const path of ['start.html', 'assets/ops.js']) {
+    for (const path of ['index.html', 'assets/ops.js']) {
       const content = await readFile(join(frontend, 'dist', path), 'utf8')
       assert.doesNotMatch(content, /private-sentinel/)
       for (const value of Object.values(demo)) {
