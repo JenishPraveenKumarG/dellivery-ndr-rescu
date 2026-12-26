@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from app.agent import prepaid
 from app.db.schema import open_database
 from app.main import create_app
+from app.tms.client import TmsClient
+from app.worker.recovery import recover_due_booking
 
 
 class PrepaidConversationTest(unittest.TestCase):
@@ -21,7 +23,10 @@ class PrepaidConversationTest(unittest.TestCase):
     def test_reopening_a_prepaid_pending_job_rechecks_without_a_second_write(self):
         self.exercise_prepaid_recovery(previously_failed=True)
 
-    def exercise_prepaid_recovery(self, previously_failed):
+    def test_background_confirmation_arrives_once_in_same_chat_without_resending_yes(self):
+        self.exercise_prepaid_recovery(previously_failed=False, background=True)
+
+    def exercise_prepaid_recovery(self, previously_failed, background=False):
         shipment = {"awb": "PAY-AWB", "status": "NDR", "payment_mode": "COD"}
         link = "https://pay.example/order"
         writes = []
@@ -72,11 +77,32 @@ class PrepaidConversationTest(unittest.TestCase):
                 self.assertEqual(state, "pending")
                 self.assertEqual(writes, [key])
                 self.assertIsNone(database.execute("SELECT 1 FROM chat_messages WHERE kind = 'confirmation'").fetchone())
-                database.execute("UPDATE booking_jobs SET retry_at = 0")
+                if background:
+                    tms = TmsClient(settings["TMS_BASE_URL"], settings["TMS_API_KEY"], db_path)
+                    self.assertIsNone(recover_due_booking(tms))
+                database.execute("UPDATE booking_jobs SET retry_at = ?", (1 if background else 0,))
                 if previously_failed:
                     database.execute(
                         "UPDATE booking_jobs SET state = 'failed', last_error = ?", (prepaid.INELIGIBLE,)
                     )
+
+            if background:
+                other = TmsClient(settings["TMS_BASE_URL"], "different-key", db_path)
+                self.assertIsNone(recover_due_booking(other))
+                updates = f"{customer}/{token}/updates"
+                before = client.get(updates).json()
+                self.assertEqual(before["state"], "pending")
+                self.assertEqual(before["messages"], [])
+                self.assertEqual(recover_due_booking(tms), "verified")
+                self.assertIsNone(recover_due_booking(tms))
+                after = client.get(updates, params={"after": before["cursor"]}).json()
+                self.assertEqual(after["state"], "verified")
+                self.assertEqual(len(after["messages"]), 1)
+                self.assertEqual(after["messages"][0]["role"], "assistant")
+                self.assertIn(link, after["messages"][0]["text"])
+                self.assertEqual(client.get(updates, params={"after": after["cursor"]}).json()["messages"], [])
+                self.assertEqual(writes, [key])
+                return
 
             restarted = TestClient(create_app(settings, db_path=db_path))
             evaluation = "/api/eval/conversations"

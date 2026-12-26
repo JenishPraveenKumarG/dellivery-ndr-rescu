@@ -36,6 +36,7 @@ const options = {
   entryPoints: { chat: 'src/main.tsx', ops: 'src/ops.tsx', landing: 'src/landing.css', architecture: 'src/architecture.css' },
   outdir: 'dist/assets',
   bundle: true,
+  jsx: 'automatic',
   minify: !watch,
   sourcemap: watch,
   target: 'es2020',

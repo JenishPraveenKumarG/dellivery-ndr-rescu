@@ -157,26 +157,118 @@
   .node { padding: 14px; }
   .stack div { padding: 16px; }
 }
+.short-label { display: none; }
+
 @media (max-width: 760px) {
-  .architecture { width: calc(100% - 28px); }
-  .intro { font-size: 15px; margin-bottom: 20px; }
+  .architecture { width: calc(100% - 32px); padding-block: 24px 36px; }
+  .architecture h1 { font-size: clamp(30px, 8vw, 40px); }
+  .intro { font-size: 15px; margin-bottom: 18px; }
   .intro a { margin: 8px 0 0; display: block; }
-  .route { grid-template-columns: 1fr; }
-  .route button { grid-template-columns: 40% 1fr; align-items: center; min-height: 44px; padding: 8px 12px; border-radius: 11px; }
-  .route small { font-size: 10px; }
-  .details { padding: 16px; font-size: 15px; }
+  .route { gap: 5px; counter-reset: step; }
+  .route button {
+    min-height: 62px;
+    text-align: center;
+    padding: 6px 0;
+    gap: 3px;
+    font-size: clamp(11px, 3.2vw, 14px);
+    border-radius: 12px;
+  }
+  .route small, .full-label { display: none; }
+  .route button::after {
+    counter-increment: step;
+    content: counter(step, decimal-leading-zero);
+    grid-row: 1;
+    font: 600 11px/1.3 ui-monospace, monospace;
+    opacity: .8;
+  }
+  .short-label { display: block; }
+  .details { padding: 16px; font-size: 15px; margin-top: 10px; border-radius: 16px; }
   .details article, .details article[hidden] { grid-template-columns: 1fr; grid-template-rows: 1fr auto; gap: 12px; align-items: start; }
   .details aside { padding: 12px; font-size: 14px; }
-  .stack { grid-template-columns: 1fr; gap: 10px; }
+  .details h2 { font-size: 22px; margin-bottom: 7px; }
+  .controls { margin-top: 12px; }
+  .stack { grid-template-columns: 1fr; gap: 10px; margin-top: 16px; }
   .site-header nav a:not(.sign-in) { display: none; }
-  .diagram { padding: 22px 12px; gap: 30px; }
-  .layer { display: grid; grid-template-columns: 1fr; gap: 12px; position: relative; }
-  .layer::before { top: 20px; content: ''; position: absolute; left: 14px; bottom: 0; width: 2px; background: var(--wire); }
-  .layer .node { grid-area: auto; }
-  .layer .node:not(.primary) { margin-left: 36px; }
-  .layer .node:not(.primary)::before { width: 22px; right: 100%; left: auto; }
-  .layer .node:not(.primary)::after { left: -12px; transform: rotate(-45deg); border-width: 0 2px 2px 0; }
-  .primary::before, .outcome::before { height: 32px; }
-  .layer { padding-bottom: 12px; }
-  .layer::after { content: ''; position: absolute; bottom: 0; left: 14px; width: calc(50% - 13px); height: 2px; background: var(--wire); }
+  #core { margin-top: 32px; }
+  #flow-title { font-size: 28px; }
+  .diagram {
+    counter-reset: phase;
+    padding: 16px 10px;
+    gap: 26px;
+    border-radius: 18px;
+    background: #f1f4fc;
+  }
+  .entry { padding: 9px 20px; font-size: 15px; }
+  .layer {
+    counter-increment: phase;
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    background: white;
+    border: 1px solid #ced6ee;
+    border-radius: 15px;
+    box-shadow: 0 3px 10px #17285608;
+  }
+  .layer .node {
+    grid-area: auto;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .node h3 { font-size: 15px; margin: 0 0 4px; }
+  .node p { line-height: 1.45; text-wrap: pretty; }
+  .layer .primary {
+    padding-left: 52px;
+    background: #e5eaff;
+    border-radius: 14px 14px 0 0;
+  }
+  .primary h3 { font-size: 17px; }
+  .primary::before {
+    content: counter(phase, decimal-leading-zero);
+    inset: 12px auto auto 12px;
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    background: var(--accent);
+    color: white;
+    font: 650 13px/1 ui-monospace, monospace;
+  }
+  .layer .node:not(.primary) {
+    margin: 0 14px;
+    padding: 12px 0 12px 18px;
+    background: transparent;
+  }
+  .layer .node + .node + .node { border-top: 1px solid var(--line); }
+  .layer .node:not(.primary)::before {
+    inset: 17px auto auto 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .node::after { display: none; }
+  .layer::before, .outcome::before {
+    content: '';
+    position: absolute;
+    left: calc(50% - 1px);
+    bottom: 100%;
+    width: 2px;
+    height: 26px;
+    background: var(--wire);
+  }
+  .layer::after, .outcome::after {
+    content: '';
+    position: absolute;
+    top: -13px;
+    left: 50%;
+    width: 8px;
+    height: 8px;
+    border: solid #7384bb;
+    border-width: 0 2px 2px 0;
+    transform: translateX(-50%) rotate(45deg);
+  }
 }

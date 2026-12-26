@@ -8,6 +8,20 @@ from app.safety.model_input import redact_reply
 
 
 class ModelPrivacyTest(unittest.TestCase):
+    def test_spelling_variants_reach_interpreter_without_private_context(self):
+        model = Mock()
+        for text, expected in [
+            ("tomowwor", "tomowwor"), ("tommorrow evening", "tommorrow evening"), ("tommorow evning", "tommorow evning"),
+            ("yesss!", "yesss"), ("ys", "ys"), ("my name is Tomowwor", ""),
+            ("yesss@example.org", ""), ("ys 9876543210", ""),
+        ]:
+            with self.subTest(text=text):
+                dialogue.interpret(model, text, "CUSTOMER_NOT_REACHABLE", "open", date.today(), None)
+                payload = json.loads(model.structured.call_args.args[0])
+                self.assertEqual(payload["schedule"] or payload["words"], expected)
+        for text in ("yes?", "yesss but no", "ys tomorrow", "ys 123", "no"):
+            self.assertFalse(dialogue.standalone_agreement(text))
+
     def test_both_model_paths(self):
         text = "My name is Sunday, yes@example.org, +91 98765 43210, tomorrow evening"
         model = Mock()

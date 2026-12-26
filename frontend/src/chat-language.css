@@ -21,3 +21,8 @@ select.chat-language {
   select.chat-language { width: 89px; padding: 6px 4px; font-size: 12px; }
   .scenario-chat-heading h2, .chat-top h2 { font-size: 14px; }
 }
+
+.mobile-slot-break { display: none; }
+@media (max-width: 710px) {
+  .mobile-slot-break { display: inline; }
+}

@@ -24,6 +24,7 @@ from app.db.repo import tenant_hash
 from app.tms.client import TmsClient, TmsError
 from app.worker.ndr_sync import process_sync_page
 from app.worker.opt_out import process_opt_out
+from app.worker.recovery import recover_due_booking
 from app.worker.reminders import check_reminders
 
 
@@ -60,8 +61,18 @@ async def opt_out_loop(agent, configured_key):
         await asyncio.sleep(2)
 
 
+async def verification_loop(client):
+    while True:
+        try:
+            await asyncio.to_thread(recover_due_booking, client)
+        except (sqlite3.Error, ValueError):
+            logging.getLogger("uvicorn.error").warning("Could not verify pending update. Will retry.")
+        await asyncio.sleep(2)
+
+
 def create_app(settings=None, *, db_path=None, wait_seconds=20):
     config = settings if settings is not None else read_settings()
+    customer_enabled = config.get("ENABLE_CUSTOMER_DEMO", "").lower() in {"1", "true", "yes"}
     ops_enabled = config.get("ENABLE_OPS_API", "").lower() in {"1", "true", "yes"}
     ops_key = config.get("TMS_API_KEY")
     ops_password = config.get("OPS_ADMIN_PASSWORD")
@@ -77,6 +88,9 @@ def create_app(settings=None, *, db_path=None, wait_seconds=20):
         tasks = []
         if app.state.agent.base_url:
             tasks.append(asyncio.create_task(opt_out_loop(app.state.agent, ops_key)))
+            if ops_key and (ops_enabled or customer_enabled):
+                client = TmsClient(app.state.agent.base_url, ops_key, db_path)
+                tasks.append(asyncio.create_task(verification_loop(client)))
         if ops_enabled:
             tasks.append(asyncio.create_task(reminder_loop(
                 db_path, app.state.ops_tenant,
@@ -142,7 +156,7 @@ def create_app(settings=None, *, db_path=None, wait_seconds=20):
         if secret:
             app.state.ndr_secret = secret
             app.include_router(webhook_router)
-    if config.get("ENABLE_CUSTOMER_DEMO", "").lower() in {"1", "true", "yes"}:
+    if customer_enabled:
         app.state.customer_shipment = (
             config.get("TMS_API_KEY", ""), config.get("CUSTOMER_DEMO_AWB", ""),
         )

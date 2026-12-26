@@ -1,3 +1,4 @@
+from collections import Counter
 import re
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
@@ -61,6 +62,39 @@ def words(text):
     ).split()
 
 
+def close_spelling(word, target):
+    limit = len(target) // 4
+    if abs(len(word) - len(target)) > limit:
+        return False
+    # A scrambled suffix can move several letters while preserving their counts.
+    if len(target) >= 7 and word[:4] == target[:4] and len(word) == len(target):
+        if sum((Counter(target) - Counter(word)).values()) <= 1:
+            return True
+    row = list(range(len(target) + 1))
+    for i, letter in enumerate(word, 1):
+        previous, row = row, [i]
+        for j, expected in enumerate(target, 1):
+            row.append(min(row[-1] + 1, previous[j] + 1, previous[j - 1] + (letter != expected)))
+    return row[-1] <= limit
+
+
+def delivery_variant(word, vocabulary):
+    """Keep only spelling variants built from the letters of a known delivery word."""
+    if not word.isascii() or not word.isalpha() or not 2 <= len(word) <= 16:
+        return False
+    compact = re.sub(r"(.)\1+", r"\1", word)
+    for target in vocabulary:
+        if not target.isascii() or word[0] != target[0] or not set(word) <= set(target):
+            continue
+        if compact == re.sub(r"(.)\1+", r"\1", target):
+            return True
+        if len(target) == 3 and len(word) == 2 and word[-1] == target[-1]:
+            return True
+        if len(target) >= 6 and word[:2] == target[:2] and close_spelling(word, target):
+            return True
+    return False
+
+
 def is_confirmation(text):
     return text.strip().casefold() in {"yes", "అవును", "ಹೌದು", "ஆம்", "हाँ", "haan"}
 
@@ -119,6 +153,8 @@ def scheduling_projection(text):
     tokens.extend(words(cleaned[end:]))
     if not saw_day_count and NUMERIC_DAY_MENTION.search(cleaned):
         return ""
+    # Retain the spelling for the model, never silently choose a date here.
+    variants = {word for word in tokens if word not in DAYS | TIMES and delivery_variant(word, DAYS | TIMES)}
     relative_day = any(
         (quantity in DAY_COUNTS or quantity.isascii() and quantity.isdecimal())
         and unit in {"day", "days"}
@@ -128,11 +164,11 @@ def scheduling_projection(text):
     allowed_at = DAY_COUNTS | {"eleven", "twelve", "noon", "midday"} | scheduling_numbers
     projected = " ".join(
         token for index, token in enumerate(tokens)
-        if (token in vocabulary or token in scheduling_numbers)
+        if (token in vocabulary or token in scheduling_numbers or token in variants)
         and (token != "at" or index + 1 < len(tokens) and tokens[index + 1] in allowed_at)
     )
     if "stop" in tokens or not (
-        TIMES.intersection(tokens) or DAYS.intersection(tokens) or relative_day or saw_clock
+        variants or TIMES.intersection(tokens) or DAYS.intersection(tokens) or relative_day or saw_clock
         or EXPLICIT_CLOCK.search(projected)
     ):
         return ""
@@ -147,7 +183,7 @@ def parse_slot(text, today, model=None, *, record_usage=None, include_unavailabl
     projection = ""
     if model is None:
         proposal = (1, "evening") if text.strip().casefold() == "tomorrow evening" else None
-    elif projection := scheduling_projection(redact_reply(text)):
+    elif projection := scheduling_projection(redact_reply(text, standalone_schedule=True)):
         if isinstance(model, HostedSlotModel) and record_usage is not None:
             proposal = model.extract(projection, today=today, record_usage=record_usage)
         else:
@@ -158,7 +194,7 @@ def parse_slot(text, today, model=None, *, record_usage=None, include_unavailabl
 
 
 def sunday_message(requested, choices, text, today):
-    projection = scheduling_projection(redact_reply(text))
+    projection = scheduling_projection(redact_reply(text, standalone_schedule=True))
     offset = (requested - today).days
     if offset == 2 and re.search(r"\bday after tomorrow\b", projection):
         opening = "The day after tomorrow is a Sunday."

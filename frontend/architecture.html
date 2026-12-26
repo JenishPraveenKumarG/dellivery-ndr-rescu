@@ -21,11 +21,11 @@
     <p class="intro">Follow a customer who missed the courier and wants another delivery on Monday evening. <a href="#core">See the agent flow ↓</a></p>
     <section class="map" aria-label="Interactive reattempt flow">
       <div class="route" role="group" aria-label="Select a delivery step">
-        <button aria-pressed="true" aria-controls="intake"><small>01 · TMS</small>Failed attempt</button>
-        <button aria-pressed="false" aria-controls="agent"><small>02 · Railway</small>Delivery agent</button>
-        <button aria-pressed="false" aria-controls="chat"><small>03 · Vercel</small>Customer chat</button>
-        <button aria-pressed="false" aria-controls="booking"><small>04 · Railway</small>Booking</button>
-        <button aria-pressed="false" aria-controls="audit"><small>05 · TMS</small>Verification</button>
+        <button aria-pressed="true" aria-controls="intake"><small>01 · TMS</small><span class="full-label">Failed attempt</span><span class="short-label" aria-hidden="true">Miss</span></button>
+        <button aria-pressed="false" aria-controls="agent"><small>02 · Railway</small><span class="full-label">Delivery agent</span><span class="short-label" aria-hidden="true">Agent</span></button>
+        <button aria-pressed="false" aria-controls="chat"><small>03 · Vercel</small><span class="full-label">Customer chat</span><span class="short-label" aria-hidden="true">Chat</span></button>
+        <button aria-pressed="false" aria-controls="booking"><small>04 · Railway</small><span class="full-label">Booking</span><span class="short-label" aria-hidden="true">Book</span></button>
+        <button aria-pressed="false" aria-controls="audit"><small>05 · TMS</small><span class="full-label">Verification</span><span class="short-label" aria-hidden="true">Verify</span></button>
       </div>
       <div class="details" aria-live="polite">
         <article id="intake">
@@ -111,6 +111,7 @@
   </main>
   <script>
     const steps = Array.from(document.querySelectorAll('.route button'))
+    steps.forEach(button => button.setAttribute('aria-label', button.querySelector('.full-label').textContent))
     const advance = document.getElementById('advance')
     let current = 0
     function selectStep(index) {

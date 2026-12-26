@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import sys
 import time
 from contextlib import closing
@@ -27,8 +28,14 @@ def booking_matches(shipment, booking):
     )
 
 
+MAX_RETRIES = 5
+
+
 def defer_booking(database, conversation_id, retry_count, reason, retry_after=None):
-    delay = min(300, 2 ** min(retry_count + 1, 9))
+    # Route repeated outages to the existing review queue instead of retrying forever.
+    if retry_count >= MAX_RETRIES:
+        return fail_booking(database, conversation_id, "Verification needs staff review")
+    delay = 2 ** (retry_count + 1)
     delay = max(delay, retry_after or 0)
     with database:
         database.execute(
@@ -90,6 +97,18 @@ def process_booking(database, client, conversation_id, *, shipment=None):
     recheck = state == "failed" and last_error == prepaid.INELIGIBLE
     if not recheck and (state != "pending" or retry_at > time.time()):
         return state
+    if retry_at and not recheck:
+        # Claim a due retry before network I/O. A crashed worker releases it by expiry.
+        with database:
+            claimed = database.execute(
+                """UPDATE booking_jobs SET retry_at = ?
+                   WHERE conversation_id = ? AND state = 'pending' AND retry_at = ?""",
+                (time.time() + 60, conversation_id, retry_at),
+            )
+        if not claimed.rowcount:
+            return database.execute(
+                "SELECT state FROM booking_jobs WHERE conversation_id = ?", (conversation_id,)
+            ).fetchone()[0]
     if read_message(database, conversation_id, "customer_stop"):
         return fail_booking(database, conversation_id, "Customer requested STOP")
 
@@ -105,6 +124,7 @@ def process_booking(database, client, conversation_id, *, shipment=None):
         matches, write = address.matches, client.update_address
     else:
         matches, write = booking_matches, client.book
+    step = "initial shipment lookup"
     try:
         if shipment is None:
             shipment = client.shipment(awb)
@@ -113,6 +133,10 @@ def process_booking(database, client, conversation_id, *, shipment=None):
         if not matches(shipment, booking):
             if recheck:
                 return "failed"
+            # A deferred write may already have succeeded. Always read back before
+            # escalating, and avoid another write once the retry budget is spent.
+            if retry_count >= MAX_RETRIES:
+                return fail_booking(database, conversation_id, "Verification needs staff review")
             if payment_update and not prepaid.can_switch(shipment):
                 return fail_booking(database, conversation_id, prepaid.INELIGIBLE)
             if return_update and shipment.get("status") != "NDR":
@@ -126,15 +150,21 @@ def process_booking(database, client, conversation_id, *, shipment=None):
                     return fail_booking(database, conversation_id, "Shipment address changed after staff review")
                 if not approved and not address.same_destination(original, booking):
                     return request_address_review(database, conversation_id, original)
+            step = "confirmed write"
             write(awb, body, key)
+            step = "verification lookup"
             shipment = client.shipment(awb)
     except TmsError as error:
+        logging.getLogger("uvicorn.error").warning(
+            "TMS %s returned HTTP %d (retry %d)", step, error.status, retry_count,
+        )
         if recheck:
             return "failed"
         if error.status in (408, 429) or error.status >= 500:
             return defer_booking(database, conversation_id, retry_count, str(error), error.retry_after)
         return fail_booking(database, conversation_id, str(error))
     except (HTTPException, OSError, ValueError):
+        logging.getLogger("uvicorn.error").warning("TMS %s unavailable (retry %d)", step, retry_count)
         if recheck:
             return "failed"
         return defer_booking(database, conversation_id, retry_count, "TMS response unavailable")
@@ -181,6 +211,31 @@ def process_booking(database, client, conversation_id, *, shipment=None):
     return database.execute(
         "SELECT state FROM booking_jobs WHERE conversation_id = ?", (conversation_id,)
     ).fetchone()[0]
+
+
+def recover_due_booking(client):
+    """Resume a deferred update even if the customer has left the chat."""
+    with closing(open_database(client.db_path)) as database:
+        job = database.execute(
+            """SELECT j.conversation_id FROM booking_jobs AS j
+               JOIN conversations AS c ON c.id = j.conversation_id
+               WHERE c.tenant_hash = ? AND j.state = 'pending'
+                 AND j.retry_at <= ?
+                 AND (j.retry_at > 0 OR EXISTS (
+                     SELECT 1 FROM demo_timeline t WHERE t.conversation_id = j.conversation_id
+                       AND t.event LIKE '%_requested' AND t.created_at < datetime('now','-90 seconds')
+                 ))
+               ORDER BY j.retry_at, j.conversation_id LIMIT 1""",
+            (client.tenant, time.time()),
+        ).fetchone()
+        if job:
+            # A restart can interrupt a confirmed request before its first retry is scheduled.
+            with database:
+                database.execute(
+                    "UPDATE booking_jobs SET retry_at = 1 WHERE conversation_id = ? AND state = 'pending' AND retry_at = 0",
+                    (job[0],),
+                )
+            return process_booking(database, client, job[0])
 
 
 def main():

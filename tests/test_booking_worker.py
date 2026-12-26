@@ -18,6 +18,37 @@ class BookingRecoveryTest(unittest.TestCase):
     def test_lost_response_before_commit_reuses_saved_key(self):
         self.exercise_lost_response(saved_first_write=False)
 
+    def test_restart_recovers_unclaimed_request_after_grace_period(self):
+        with TemporaryDirectory() as directory:
+            client = unittest.mock.Mock(db_path=Path(directory) / "restart.db", tenant="tenant")
+            client.shipment.return_value = {
+                "status": "REATTEMPT_SCHEDULED", "next_attempt": {"date": "2026-12-24", "slot": "evening"}
+            }
+            with closing(open_database(client.db_path)) as db:
+                repo.save_ndrs(db, "tenant", {"data": [{"ndr_id": "NDR-1", "awb": "AWB-1"}]})
+                with db:
+                    cid = db.execute(
+                        "INSERT INTO conversations (tenant_hash, ndr_id) VALUES ('tenant', 'NDR-1')"
+                    ).lastrowid
+                repo.queue_booking(db, cid, "2026-12-24", "evening")
+                self.assertIsNone(worker.recover_due_booking(client))
+                with db:
+                    db.execute("UPDATE demo_timeline SET created_at = datetime('now', '-2 minutes')")
+            self.assertEqual(worker.recover_due_booking(client), "verified")
+            client.book.assert_not_called()
+
+    def test_persistent_outage_goes_to_review(self):
+        with TemporaryDirectory() as directory, closing(open_database(Path(directory) / "retry.db")) as db:
+            repo.save_ndrs(db, "tenant", {"data": [{"ndr_id": "NDR-1", "awb": "AWB-1"}]})
+            with db:
+                cid = db.execute(
+                    "INSERT INTO conversations (tenant_hash, ndr_id) VALUES ('tenant', 'NDR-1')"
+                ).lastrowid
+            repo.queue_booking(db, cid, "2026-12-24", "evening")
+            self.assertEqual(worker.defer_booking(db, cid, 5, "TMS unavailable"), "failed")
+            self.assertEqual(db.execute("SELECT state FROM booking_jobs").fetchone()[0], "failed")
+            self.assertIsNone(repo.read_message(db, cid, "confirmation"))
+
     def exercise_lost_response(self, saved_first_write):
         
         tenant = hashlib.sha256(b"test-only").hexdigest()

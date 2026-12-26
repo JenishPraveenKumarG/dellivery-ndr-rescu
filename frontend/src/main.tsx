@@ -1,5 +1,6 @@
-import { ChatLanguage, openingText, quickReply, useChatLanguage } from './chat-language'
-import React, { useEffect, useRef, useState } from 'react'
+import './chat-keyboard'
+import { ChatLanguage, QuickReplyLabel, verificationStatus, openingText, quickReply, useChatLanguage } from './chat-language'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
 
@@ -36,7 +37,7 @@ class ChatError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
 }
 
-async function post<T>(path: string, body?: { text: string }): Promise<T> {
+async function post<T>(path: string, body?: { text: string; language: string }): Promise<T> {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -115,7 +116,8 @@ function App() {
 
   useEffect(() => { void connect() }, [])
   useEffect(() => {
-    if (mode !== 'live' || chat?.cursor === undefined) return
+    if (mode !== 'live' || !chat || busy || stage === 'verified' || stage === 'stopped' || stage === 'guardrails') return
+    if (chat.cursor === undefined && stage !== 'pending') return
     let disposed = false
     let checking = false
     const timer = window.setInterval(async () => {
@@ -128,7 +130,7 @@ function App() {
         if (disposed) return
         cursor.current = update.cursor
         if (update.messages.length) setMessages(previous => [...previous, ...update.messages])
-        if (update.state === 'staff' || update.state === 'stopped' || update.state === 'guardrails') setStage(update.state)
+        if (stage === 'pending' || update.state === 'verified' || update.state === 'failed' || update.state === 'staff' || update.state === 'stopped' || update.state === 'guardrails') setStage(update.state)
       } catch {
         // Keep the open chat usable while the next background check retries.
       } finally {
@@ -136,11 +138,11 @@ function App() {
       }
     }, 2000)
     return () => { disposed = true; window.clearInterval(timer) }
-  }, [chat, mode])
+  }, [chat, mode, stage, busy])
   useEffect(() => {
     const list = messageList.current
     if (list) list.scrollTop = list.scrollHeight
-  }, [messages, busy, notice])
+  }, [messages, busy, notice, stage])
 
   function showPreview() {
     setChat(null)
@@ -168,7 +170,7 @@ function App() {
 
   async function send(value: string, visibleText?: string) {
     const text = value.trim()
-    if (!text || busy || (mode !== 'live' && mode !== 'preview')) return
+    if (!text || busy || stage === 'pending' || (mode !== 'live' && mode !== 'preview')) return
     setMessages(previous => [...previous, { role: 'customer', text: visibleText ?? text }])
     setDraft('')
     setNotice('')
@@ -184,11 +186,14 @@ function App() {
       setNeedsTime(Boolean(result.needs_time))
       setMessages(previous => [...previous, ...result.messages])
     } catch (error) {
-      if (error instanceof ChatError && (
-        error.message === 'Booking is pending verification.' || error.message === 'Address update is pending verification.' ||
-        error.message === 'Payment mode update is pending verification.' ||
-        error.message === 'Return request is pending verification.'
-      )) setStage('pending')
+      if (error instanceof ChatError && error.message.endsWith('is pending verification.')) {
+        setStage('pending')
+        return
+      }
+      if (error instanceof ChatError && error.message.endsWith('needs staff review.')) {
+        setStage('failed')
+        return
+      }
       if (error instanceof ChatError && error.message.startsWith("I couldn't look up a delivery slot")) {
         setStage('awaiting_reply')
         setDraft(text)
@@ -205,9 +210,9 @@ function App() {
   const isReturn = chat?.flow === 'return'
   const available = mode === 'live' || mode === 'preview'
   const showOptions = available && !busy &&
-    ((!isAddress && !isPrepaid && stage === 'awaiting_reply') || stage === 'awaiting_confirmation' || stage === 'pending')
+    ((!isAddress && !isPrepaid && stage === 'awaiting_reply') || stage === 'awaiting_confirmation')
   const confirmLabel = isReturn ? 'Confirm return' : isPrepaid ? 'Switch to online payment' : isAddress ? 'Confirm address' : 'Confirm slot'
-  const checkLabel = isReturn ? 'Check return' : isPrepaid ? 'Check payment mode' : isAddress ? 'Check address update' : 'Check booking'
+  const progress = verificationStatus(stage, chips.label)
   const status = !available ? (mode === 'connecting' ? 'Checking shipment' : 'No shipment connected')
     : stage === 'verified' ? (mode === 'preview' ? 'Preview complete' : isReturn ? 'Return requested' : isPrepaid ? 'Online payment selected' : isAddress ? 'Address updated' : 'Delivery rescheduled')
     : stage === 'pending' ? (isReturn ? 'Checking your return' : isPrepaid ? 'Checking your payment mode' : isAddress ? 'Checking your address update' : 'Checking your booking')
@@ -279,16 +284,17 @@ function App() {
                 </div>
               )
             })}
+            {progress && <div className="message-row assistant" role="status"><div className="mini-agent"><Icon name="brand" size={18} /></div><div className="bubble">{progress}</div></div>}
             {busy && <div className="message-row assistant"><div className="mini-agent"><Icon name="brand" size={18} /></div><div className="typing" aria-label="Dellivery Assistant is typing"><i /><i /><i /></div></div>}
             {showOptions && (
               <div className="suggestions">
                 {stage === 'awaiting_reply' ? (isReturn ? ['Keep parcel', 'Return parcel'] : needsTime ? ['Morning', 'Afternoon', 'Evening'] : quickReplies).map(text => (
-                  <button className="chip" key={text} onClick={() => void send(text, chips.label(text))}><Icon name={isReturn ? 'package' : 'calendar'} size={15} />{chips.label(text)}</button>
+                  <button className="chip" key={text} onClick={() => void send(text, chips.label(text))}><Icon name={isReturn ? 'package' : 'calendar'} size={15} /><QuickReplyLabel text={chips.label(text)} /></button>
                 )) : (
                   <>
-                    <button className="chip confirm" onClick={() => void send('yes', chips.label(stage === 'pending' ? checkLabel : 'Yes'))}>
-                      <Icon name={stage === 'pending' ? 'clock' : 'check'} size={16} />
-                      {chips.label(stage === 'pending' ? checkLabel : confirmLabel)}
+                    <button className="chip confirm" onClick={() => void send('yes', chips.label('Yes'))}>
+                      <Icon name="check" size={16} />
+                      {chips.label(confirmLabel)}
                     </button>
                     {isReturn && stage === 'awaiting_confirmation' &&
                       <button className="chip" onClick={() => void send('Keep parcel', chips.label('Keep parcel'))}>{chips.label('Keep parcel')}</button>}
@@ -308,8 +314,8 @@ function App() {
               <Icon name="chat" size={21} />
               <input aria-label="Message" ref={composer} value={draft} onChange={event => setDraft(event.target.value)}
                 placeholder={finished ? 'Conversation complete' : 'Type your message…'}
-                maxLength={600} disabled={!available || finished || stage === 'failed'} />
-              <button type="submit" aria-label="Send message" disabled={!available || finished || busy || !draft.trim()}><Icon name="send" size={19} /></button>
+                maxLength={600} disabled={!available || finished || stage === 'failed' || stage === 'pending'} />
+              <button type="submit" aria-label="Send message" disabled={!available || finished || stage === 'pending' || stage === 'failed' || busy || !draft.trim()}><Icon name="send" size={19} /></button>
             </form>
           </footer>
         </section>

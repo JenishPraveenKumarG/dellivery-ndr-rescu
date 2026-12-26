@@ -28,7 +28,7 @@ def analyzer():
     return engine
 
 
-def redact_reply(text):
+def redact_reply(text, *, standalone_schedule=False):
     # English NER can mistake Hinglish scheduling words for names.
     # Keep explicit name and address matches even when they contain this phrase.
     slots = list(re.finditer(
@@ -47,6 +47,14 @@ def redact_reply(text):
     # A predicted name may include an entire delivery request. Preserve only
     # the scheduling phrase inside that span, never the surrounding words.
     scheduling = {i for slot in slots for i in range(slot.start(), slot.end())}
+    if standalone_schedule and re.fullmatch(r"[a-zA-Z]{3,16}(?:\s+[a-zA-Z]{3,16}){0,2}[.!?]*", text.strip()):
+        # NER may tag a short delivery phrase as a person. Only preserve
+        # scheduling tokens when every word passes the vocabulary check.
+        from app.agent.parser import DAYS, TIMES, delivery_variant
+        vocabulary = DAYS | TIMES
+        words = text.strip().rstrip(".!?").casefold().split()
+        if all(word in vocabulary or delivery_variant(word, vocabulary) for word in words):
+            scheduling.update(range(len(text)))
     result = list(text)
     for match in matches:
         predicted = match.entity_type in {"PERSON", "LOCATION"}

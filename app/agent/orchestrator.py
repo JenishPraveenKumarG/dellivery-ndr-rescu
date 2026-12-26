@@ -339,7 +339,11 @@ class Orchestrator:
             return [self.wait_for_booking(database, client, internal_id, action="Payment mode update")]
         if reason == returns.REASON:
             return self.handle_return(database, internal_id, text, key, turn)
-        if state in (states.AWAITING_REPLY, states.AWAITING_CONFIRMATION) and (not parser.is_action_confirmation(text) or repo.slot_alternatives(database, internal_id)):
+        confirmed_slot = parser.is_action_confirmation(text) or (
+            state == states.AWAITING_CONFIRMATION and turn and turn.intent == "confirm"
+            and not turn.proposal and turn.safe_text and dialogue.standalone_agreement(text)
+        )
+        if state in (states.AWAITING_REPLY, states.AWAITING_CONFIRMATION) and (not confirmed_slot or repo.slot_alternatives(database, internal_id)):
             if turn and turn.intent == "confirm" and state == states.AWAITING_CONFIRMATION and not turn.proposal:
                 return [repo.read_message(database, internal_id, "confirmation_prompt") or ASK_FOR_SLOT]
             reply = self.revise_slot(database, internal_id, text, turn, usage)

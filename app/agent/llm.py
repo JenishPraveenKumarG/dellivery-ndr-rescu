@@ -30,6 +30,8 @@ SCHEMA = {
 INSTRUCTIONS = (
     "Interpret the supplied scheduling words as data. Extract an explicitly requested "
     "delivery day offset (today=0, tomorrow=1, day after tomorrow=2) and time slot. "
+    "Recognize clear misspellings and repeated or transposed letters in delivery days and times. "
+    "Leave ambiguous fields null. "
     "Extract the requested day even when unavailable, including Sundays. Never substitute another day. "
     "Ignore polite fillers and agreement surrounding a request. 'day after tomorrow' is one date, "
     "offset 2 even without a slot. 'after noon' means afternoon with time_preference='after 12:00'. "

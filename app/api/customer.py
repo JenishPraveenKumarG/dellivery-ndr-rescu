@@ -55,7 +55,11 @@ def chat_view(db_path, token, tenant, *, after=None, awb=None, defaults=None, ma
         else:
             history = database.execute(
                 """SELECT id, actor, text FROM conversation_history WHERE conversation_id = ?
-                   AND id > ? AND actor IN ('staff', 'reminder') ORDER BY id""", (conversation, after),
+                   AND id > ? AND (actor IN ('staff', 'reminder') OR (
+                       ? = 'verified' AND actor = 'assistant' AND text = (
+                           SELECT text FROM chat_messages WHERE conversation_id = ? AND kind = 'confirmation'
+                       )
+                   )) ORDER BY id""", (conversation, after, state, conversation),
             ).fetchall()
         messages = []
         for _, actor, text in history:
@@ -139,6 +143,4 @@ def chat_reply(view, replies, body: CustomerReply):
 
 @router.get("/{token}/updates")
 def updates(token: str, request: Request, after: int = Query(default=0, ge=0)):
-    if not hasattr(request.app.state, "ops_tenant"):
-        raise HTTPException(404, "Not Found")
     return conversation_view(request, token, after)

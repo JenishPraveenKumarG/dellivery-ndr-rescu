@@ -1,5 +1,5 @@
 import { callWords, matchingVoices } from './call-wording'
-import React, { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 type Phase = 'idle' | 'connecting' | 'ringing' | 'connected' | 'done'
 type EventName = 'ringing' | 'answered' | 'missed' | 'declined' | 'ended'
@@ -158,7 +158,7 @@ export function ScenarioCall({ active, waiting, sending, followUp, turn, prompt,
 
     function play(index: number) {
       if (!live.current || !connected.current) return
-      const part = parts[index]
+      const part = parts[index] ?? ''
       const voice = new SpeechSynthesisUtterance(part)
       if (selected) voice.voice = selected
       voice.lang = selected?.lang || lang
@@ -279,7 +279,7 @@ export function ScenarioCall({ active, waiting, sending, followUp, turn, prompt,
       : talking && waiting ? 'Tap the mic and speak. Your words will be sent to this chat.' : '')}</p>
     {ringing && voices.length > 1 && <select aria-label="Assistant voice" className="voice-picker"
       value={choice} onChange={event => choose(event.target.value)}>
-      <option value="">Auto · {voices[0].name}</option>
+      <option value="">Auto · {voices[0]?.name}</option>
       {voices.map(v => <option key={v.voiceURI} value={v.voiceURI}>{v.name} · {v.lang}</option>)}
     </select>}
     <div className="voice-controls">

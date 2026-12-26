@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import './chat-language.css'
 
 const languages = {
@@ -63,12 +63,14 @@ const labels: Record<string, Record<string, string>> = {
   'Return parcel': translate('पार्सल वापस भेजें', 'பார்சலைத் திருப்பி அனுப்பவும்', 'పార్సిల్ తిరిగి పంపండి', 'ಪಾರ್ಸೆಲ್ ಹಿಂದಕ್ಕೆ ಕಳುಹಿಸಿ', 'Parcel wapas bhejein'),
   'Confirm return': translate('वापसी की पुष्टि करें', 'திருப்பி அனுப்ப உறுதிப்படுத்து', 'తిరిగి పంపడం నిర్ధారించండి', 'ಹಿಂದಿರುಗಿಸಲು ದೃಢೀಕರಿಸಿ', 'Return confirm karein'),
   'Switch to online payment': translate('ऑनलाइन भुगतान चुनें', 'ஆன்லைன் கட்டணத்திற்கு மாறவும்', 'ఆన్‌లైన్ చెల్లింపుకు మారండి', 'ಆನ್‌ಲೈನ್ ಪಾವತಿಗೆ ಬದಲಿಸಿ', 'Online payment chunein'),
+  'I’m checking your request. I’ll confirm it here.': translate('मैं आपका अनुरोध जाँच रहा हूँ। पुष्टि यहीं मिलेगी।', 'உங்கள் கோரிக்கையைச் சரிபார்க்கிறேன். இங்கே உறுதி செய்கிறேன்.', 'మీ అభ్యర్థనను తనిఖీ చేస్తున్నాను. ఇక్కడే నిర్ధారిస్తాను.', 'ನಿಮ್ಮ ವಿನಂತಿಯನ್ನು ಪರಿಶೀಲಿಸುತ್ತಿದ್ದೇನೆ. ಇಲ್ಲಿಯೇ ದೃಢೀಕರಿಸುತ್ತೇನೆ.', 'Main aapki request check kar raha hoon. Confirmation yahin milega.'),
+  'Delivery support needs to review this request.': translate('डिलीवरी टीम को यह अनुरोध जाँचना होगा।', 'விநியோகக் குழு இந்தக் கோரிக்கையைச் சரிபார்க்க வேண்டும்.', 'డెలివరీ బృందం ఈ అభ్యర్థనను పరిశీలించాలి.', 'ವಿತರಣಾ ತಂಡ ಈ ವಿನಂತಿಯನ್ನು ಪರಿಶೀಲಿಸಬೇಕು.', 'Delivery team ko yeh request check karni hogi.'),
   'Send STOP': translate('STOP भेजें', 'STOP அனுப்பு', 'STOP పంపండి', 'STOP ಕಳುಹಿಸಿ', 'STOP bhejein'),
-  'Check update': translate('स्थिति देखें', 'நிலை பார்க்கவும்', 'స్థితి చూడండి', 'ಸ್ಥಿತಿ ನೋಡಿ', 'Update dekhein'),
-  'Check booking': translate('बुकिंग देखें', 'பதிவைச் சரிபார்க்கவும்', 'బుకింగ్ చూడండి', 'ಬುಕಿಂಗ್ ಪರಿಶೀಲಿಸಿ', 'Booking dekhein'),
-  'Check payment mode': translate('भुगतान का तरीका देखें', 'கட்டண முறையைப் பார்க்கவும்', 'చెల్లింపు విధానం చూడండి', 'ಪಾವತಿ ವಿಧಾನ ನೋಡಿ', 'Payment mode dekhein'),
-  'Check address update': translate('पता जाँचें', 'முகவரியைச் சரிபார்க்கவும்', 'చిరునామా చూడండి', 'ವಿಳಾಸ ಪರಿಶೀಲಿಸಿ', 'Address dekhein'),
-  'Check return': translate('वापसी की स्थिति देखें', 'திரும்ப அனுப்பிய நிலை பார்க்கவும்', 'రిటర్న్ స్థితి చూడండి', 'ಹಿಂದಿರುಗಿಸುವ ಸ್ಥಿತಿ ನೋಡಿ', 'Return status dekhein'),
+}
+
+export function QuickReplyLabel({ text }: { text: string }) {
+  const slot = /^Tomorrow (morning|afternoon|evening)$/.exec(text)
+  return slot ? <span>Tomorrow{' '}<br className="mobile-slot-break" />{slot[1]}</span> : text
 }
 
 export function quickReply(language: string, detected?: string) {
@@ -77,4 +79,11 @@ export function quickReply(language: string, detected?: string) {
     code,
     label: (text: string) => labels[text]?.[code] ?? text,
   }
+}
+
+
+export function verificationStatus(state: string, label: (text: string) => string) {
+  if (state === 'pending') return label('I’m checking your request. I’ll confirm it here.')
+  if (state === 'failed') return label('Delivery support needs to review this request.')
+  return ''
 }
