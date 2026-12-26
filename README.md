@@ -4,6 +4,31 @@ This project handles rescheduling, address corrections, prepaid conversion, and 
 
 The [conversation design](md/conversation-flow.md) maps each failure reason, state transition, and TMS action.
 
+## Feature status
+
+See [architecture and data model](ARCHITECTURE.md) and [pilot discovery](docs/discovery.md).
+
+| Capability | Status | What to expect |
+| --- | --- | --- |
+| Customer chat and staff takeover | Sandbox demo | Open Admin → Scenarios. Case queue shows the transcript and staff controls. |
+| Rescheduling, address changes, prepaid and returns | Implemented with TMS verification | Recent sandbox reschedule writes returned repeated HTTP 500s. Pending requests can reach staff review. Destination changes require approval. |
+| Multilingual replies, privacy filters and brand rules | Implemented | Hosted end-to-end checks across all languages remain pending. |
+| Browser follow-up call | Demo only | Manual initiation, browser audio and microphone permission. Physical device validation pending. |
+| Polling and webhook outreach | Optional | Requires backend configuration and external webhook registration for push. |
+| Evaluator and replay | Local tests available | Hosted evaluator smoke test and fresh full live-model replay pending. |
+| Production messaging and telephone dialing | Out of scope | The pilot uses browser chat and voice. |
+
+## Test login
+
+On the judging deployment, open **Hackathon demo login** and use the displayed sandbox credentials. Locally, set the ops username and password in the backend environment and enable the ops API. See [delivery ops setup](#run-the-delivery-ops-demo).
+
+## AI usage log
+
+| Tool | Where it helped | Verification and limitations |
+| --- | --- | --- |
+| OpenAI Codex | Interpreting the brief, drafting code and tests, debugging scheduling and recovery, preparing documentation and presentation materials | Reviewed implementation paths against the brief. Backend and frontend suites exercised scheduling, safety and recovery. Hosted checks remain open as listed above. |
+| Gemini and Groq | Runtime topic checks, interpreting customer replies and drafting localized responses | Synthetic reply checks and pilot replay. Offline replay uses simulated services. Model availability and quota affect live runs. |
+
 ## Open the customer chat
 
 The React frontend runs on port **5173** and FastAPI runs on port **8000**. Start them in separate terminals from the project root.
@@ -66,6 +91,7 @@ When a customer replies but leaves the delivery unresolved, **Call pending** app
 Use Python 3.9 or later. From the project root:
 
 ```bash
+cp -n .env.example .env.local
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
