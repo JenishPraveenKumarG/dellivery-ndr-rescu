@@ -65,6 +65,17 @@ def is_confirmation(text):
     return text.strip().casefold() in {"yes", "అవును", "ಹೌದು", "ஆம்", "हाँ", "haan"}
 
 
+def accepts_date_offer(text):
+    """Conversational agreement selects a day only, never authorizes a booking."""
+    if is_action_confirmation(text):
+        return True
+    return bool(re.fullmatch(
+        r"(?:(?:yes|yeah|yep|ok|okay|sure)\s+)?(?:(?:it|that)\s+)?"
+        r"(?:works(?: for me)?|sounds good|is fine(?: for me)?)",
+        " ".join(text.casefold().rstrip(" .!").replace(",", " ").split()),
+    ))
+
+
 def is_action_confirmation(text):
     accepted = {"అవును", "ಹೌದು", "yes", "yes correct", "haan", "haan sahi hai", "हाँ", "हाँ सही है", "ஆம்", "ஆம் சரி"}
     return not any(character.isdecimal() for character in text) and " ".join(words(text)) in accepted

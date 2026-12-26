@@ -318,7 +318,9 @@ def pilot_cases():
     root = Path(__file__).resolve().parents[2]
     fixtures = sorted(root.glob("*-dellivery_pack*/ndr_events.jsonl"))
     if not fixtures:
-        return {}
+        fixtures = [root / "app" / "pilot_queue.jsonl"]
+        if not fixtures[0].is_file():
+            return {}
     result = {}
     with fixtures[0].open(encoding="utf-8") as source:
         for line in source:

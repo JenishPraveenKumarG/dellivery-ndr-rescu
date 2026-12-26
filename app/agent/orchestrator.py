@@ -462,7 +462,8 @@ class Orchestrator:
         if offer and not requested:
             requested = date.fromisoformat(offer[0])
             choices = parser.alternative_dates(requested, today)
-            if parser.is_confirmation(text) and offer[1] == today.isoformat() and len(choices) == 1:
+            if (offer[1] == today.isoformat() and len(choices) == 1
+                    and (parser.accepts_date_offer(text) or (turn and turn.intent == "confirm" and not parsed))):
                 requested = choices[0]
                 parsed = (requested.isoformat(), None)
         alternatives = None
