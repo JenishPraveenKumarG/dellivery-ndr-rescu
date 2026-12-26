@@ -2,28 +2,48 @@
 
 A non-delivery report (NDR) starts a conversation about a failed attempt. The transport management system (TMS) owns shipment truth. SQLite records what the customer agreed to and which requests still need verification.
 
-## System diagram
+## High-level design
 
-```mermaid
-flowchart TD
-    T[TMS sandbox] -->|Paginated feed| W[Sync and outreach workers]
-    H[Optional authenticated webhook] --> W
-    W --> A[Conversation orchestrator]
-    B[Browser chat and ops on Vercel] <-->|HTTPS| F[FastAPI on Railway]
-    E[Evaluator with tenant key] --> F
-    F --> A
-    A --> G[Consent, ownership, guardrails and brand policy]
-    G -->|Allowed| D[Delivery workflow]
-    G -->|Blocked| X[Opt out, redirect, close or hand off]
-    G <-->|Selected topic checks| L[Masked model gateway]
-    D <-->|Interpret and draft| L
-    D -->|Confirmed action| S[(SQLite on persistent volume)]
-    A <--> S
-    S --> R[Recovery worker]
-    R <-->|Read, write and verify| T
-    R -->|Verified or staff review| S
-    F <-->|Chat updates, audit and metrics| S
+```text
++---------------------- VERCEL -----------------------+
+|   Customer chat and calls       Ops console         |
++-----------------------------------------------------+
+                          |
+                          | HTTPS
+                          v
++---------------------- RAILWAY ----------------------+
+|                    FastAPI routes                   | <--> Evaluator
+|                          |                          |
+|                          v                          |
+| NDR intake ------> Conversation orchestrator        |
+| Poll / webhook     STOP, takeover, brand rules      |
+|                          |                          |
+|                          +----> Masked LLM gateway  | <--> Gemini / Groq
+|                          |      Intent and drafting |
+|                          v                          |
+|                   Delivery workflow                 |
+|                   Validate and confirm              |
+|                          |                          |
+|                          v                          |
+| +--------------- SQLite volume -------------------+ |
+| | Cases, messages, confirmed requests, retry keys | |
+| +-------------------------------------------------+ |
+|                          ^                          |
+|                          | Job and result           |
+|                          v                          |
+|                  Booking and recovery               |
++-----------------------------------------------------+
+                          |
+                          | Write and verify
+                          v
++------------------- DELLIVERY TMS -------------------+
+| Shipment status, delivery slots and NDR feed        |
++-----------------------------------------------------+
+           |
+           +----> NDR intake via polling or webhook
 ```
+
+The browser and evaluator share one conversation engine. The model gateway interprets replies and drafts wording. Delivery workflows enforce the rules for each action. The recovery worker checks the TMS before the chat reports success.
 
 ## Trace a reschedule
 
