@@ -1,17 +1,24 @@
 # Dellivery NDR Rescue
 
-This project handles rescheduling, address corrections, prepaid conversion, and confirmed returns from the [hackathon brief](md/PROJECT.md). Start with the [scratchpad](md/scratchpad.md) for current progress and demo commands.
+When a delivery fails, Dellivery NDR Rescue asks the customer what to do next in their language. Customers can reschedule, correct an address, switch from cash to prepaid or confirm a return. Staff can take over in the ops console. We check the transport management system (TMS) before reporting a successful update.
 
-The [conversation design](md/conversation-flow.md) maps each failure reason, state transition, and TMS action.
+**[Open the live demo](https://dellivery-ndr-rescue-sandy.vercel.app/) · [Admin](https://dellivery-ndr-rescue-sandy.vercel.app/ops) · [Architecture](docs/ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Deployment and testing](docs/deployment.md)**
+
+## Try a case
+
+1. Use the sandbox login on the landing page. In Admin, choose **Scenarios → Customer unreachable**.
+2. Send “Tomorrow morning”. Review the proposed date and slot. If tomorrow is Sunday, choose an offered alternative. Confirm the full slot.
+3. Open **Case audit** to compare the chat and timeline after verification. If verification is delayed, stay in the chat for updates. Unresolved writes go to **Case queue** for staff review.
+4. Use **Check delivery** to refresh the final shipment outcome. A verified reschedule counts as a rescue only once delivery is confirmed.
+
+For local development, start with [local setup](#local-setup), then [run the ops demo](#run-the-delivery-ops-demo). The [conversation design](md/conversation-flow.md) maps each failure reason to its workflow.
 
 ## Feature status
-
-See [architecture and data model](docs/ARCHITECTURE.md) and [pilot discovery](docs/discovery.md).
 
 | Capability | Status | What to expect |
 | --- | --- | --- |
 | Customer chat and staff takeover | Sandbox demo | Open Admin → Scenarios. Case queue shows the transcript and staff controls. |
-| Rescheduling, address changes, prepaid and returns | Implemented with TMS verification | Recent sandbox reschedule writes returned repeated HTTP 500s. Pending requests can reach staff review. Destination changes require approval. |
+| Rescheduling, address changes, prepaid and returns | Implemented with TMS verification | Sandbox reschedules have passed live checks. Intermittent TMS errors can delay verification. Pending requests can reach staff review. Destination changes require approval. |
 | Multilingual replies, privacy filters and brand rules | Implemented | Hosted end-to-end checks across all languages remain pending. |
 | Browser follow-up call | Demo only | Manual initiation, browser audio and microphone permission. Physical device validation pending. |
 | Polling and webhook outreach | Optional | Requires backend configuration and external webhook registration for push. |
@@ -58,7 +65,7 @@ ENABLE_CUSTOMER_DEMO=1 CUSTOMER_DEMO_AWB=auto CUSTOMER_DEMO_REASON=ADDRESS_ISSUE
   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-Refresh the chat. Try `Address: Flat 302, Example Road; Landmark: Sample Park; City: Bengaluru; Pincode: 560038`. Review the address and tap **Confirm address**. If a pincode is invalid or out of service, the app asks for a replacement and keeps the other details. The address flow doesn't send customer text to Gemini.
+Refresh the chat. Try `Address: Flat 302, Example Road; Landmark: Sample Park; City: Bengaluru; Pincode: 560038`. Review the address and tap **Confirm address**. If a pincode is invalid or out of service, the app asks for a replacement and keeps the other details. The backend keeps structured address fields for validation and masks personal details before hosted interpretation.
 
 The frontend server uses `http://127.0.0.1:8000` by default. Set `BACKEND_URL` on the frontend process if the API runs elsewhere. To preview independently, open `frontend/dist/index.html` after building. Preview messages are simulated. For a separate build and start, use `npm --prefix frontend run build` and `npm --prefix frontend start`.
 
@@ -100,6 +107,8 @@ ENABLE_EVAL_API=1 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --
 ```
 
 Set `TMS_BASE_URL` and `TMS_API_KEY` in the ignored `.env.local` file or your environment. The SQLite file defaults to `.ndr-output/ndr.sqlite3`. Set `NDR_DB_PATH` to a private persistent path when deployed and point all processes at the same database. The evaluator routes are disabled unless `ENABLE_EVAL_API=1` is set.
+
+For the hosted model path, set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY`. To enable a backup, set `LLM_FALLBACK_PROVIDER=groq` and `GROQ_API_KEY`. Restart FastAPI after changing settings. The [environment template](.env.example) lists backend options. Keep real keys in private settings.
 
 ## Try the API with curl
 
@@ -184,6 +193,8 @@ To check the conversation across turns, send `Tomorrow works`, then `Evening wor
 `Noon` means afternoon when choosing a broad slot. For a reply such as `tomorrow evening after 6`, the chat proposes evening and shows the requested time separately. Confirmation records that time in the TMS booking note. Dellivery still books the broad slot, and the requested time is not guaranteed.
 
 ### Replay the 300 pilot conversations
+
+The last recorded strict offline replay matched **245/300 (81.67%)**. All 55 differences were address changes. The simulator lacked the original routing details needed for automatic approval, so the assistant requested staff review where the reference expected a verified update. This measures agreement with the pilot examples. Actual delivery success requires later shipment outcomes.
 
 From the repository root run `.venv/bin/python -m scripts.eval_harness --failures`.
 Use `--json` for the full breakdown and failed conversation IDs. Each run uses
