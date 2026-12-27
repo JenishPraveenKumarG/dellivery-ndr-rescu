@@ -6,7 +6,7 @@ The [conversation design](md/conversation-flow.md) maps each failure reason, sta
 
 ## Feature status
 
-See [architecture and data model](ARCHITECTURE.md) and [pilot discovery](docs/discovery.md).
+See [architecture and data model](docs/ARCHITECTURE.md) and [pilot discovery](docs/discovery.md).
 
 | Capability | Status | What to expect |
 | --- | --- | --- |

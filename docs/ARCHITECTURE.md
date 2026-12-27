@@ -47,15 +47,15 @@ The browser and evaluator share one conversation engine. The model gateway inter
 
 ## Trace a reschedule
 
-1. The [transport client](app/tms/client.py) pages through failures under the per-key quota. [Outreach](app/worker/outreach.py) checks for existing chats and opt-outs. In a demo the operator can select a fresh case manually.
-2. [Ops scenarios](app/api/ops.py) and the [evaluator](app/api/eval.py) share the [orchestrator](app/agent/orchestrator.py). Explicit STOP triggers opt-out. Human takeover pauses automated replies. [Guardrails](app/agent/guardrails.py) handle abuse and topic redirects. Disabled brand actions go to staff.
-3. [Redaction](app/safety/model_input.py) protects hosted inputs. Interpretation uses the saved proposal and current reply. Code checks dates in India time, excludes Sundays and asks for confirmation of the complete slot. A changed preference requires a new confirmation.
-4. Save the confirmed payload and key before writing. [Recovery](app/worker/recovery.py) checks shipment eligibility and compares the recorded slot with the request. If a response is lost, read back before retrying with the same key. Persistent failures reach staff. The chat polls for delayed replies.
+1. The [transport client](../app/tms/client.py) pages through failures under the per-key quota. [Outreach](../app/worker/outreach.py) checks for existing chats and opt-outs. In a demo the operator can select a fresh case manually.
+2. [Ops scenarios](../app/api/ops.py) and the [evaluator](../app/api/eval.py) share the [orchestrator](../app/agent/orchestrator.py). Explicit STOP triggers opt-out. Human takeover pauses automated replies. [Guardrails](../app/agent/guardrails.py) handle abuse and topic redirects. Disabled brand actions go to staff.
+3. [Redaction](../app/safety/model_input.py) protects hosted inputs. Interpretation uses the saved proposal and current reply. Code checks dates in India time, excludes Sundays and asks for confirmation of the complete slot. A changed preference requires a new confirmation.
+4. Save the confirmed payload and key before writing. [Recovery](../app/worker/recovery.py) checks shipment eligibility and compares the recorded slot with the request. If a response is lost, read back before retrying with the same key. Persistent failures reach staff. The chat polls for delayed replies.
 5. Staff can compare the transcript with the recorded request and verification. A matching shipment proves the requested change was recorded. A later delivery check establishes whether the parcel arrived.
 
 ## Data model
 
-The [SQLite schema](app/db/schema.py) separates shipment identity, customer turns and durable actions.
+The [SQLite schema](../app/db/schema.py) separates shipment identity, customer turns and durable actions.
 
 | Records | Relationship and purpose |
 | --- | --- |
@@ -76,4 +76,4 @@ The database contains sensitive shipment and chat information. Keep it on privat
 - **Conservative rerouting.** Pincode serviceability cannot establish that a destination change is authorized. Changed or missing routing details require staff review, increasing workload and reducing strict replay accuracy.
 - **Verification before success.** Read-back costs an extra request. It protects against ambiguous responses. Duplicate prevention also depends on the TMS honoring the original key.
 
-See the [README](README.md) for configuration and current sandbox limitations. [Booking tests](tests/test_booking_worker.py) exercise lost responses and recovery.
+See the [README](../README.md) for configuration and current sandbox limitations. [Booking tests](../tests/test_booking_worker.py) exercise lost responses and recovery.
