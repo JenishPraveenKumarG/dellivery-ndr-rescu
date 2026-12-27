@@ -212,7 +212,7 @@ class Orchestrator:
                 return []
             if not paused:
                 decision = guardrails.check_reply(
-                    text, self.dialogue_model, partial(usage, task="guardrail"),
+                    text, self.dialogue_model, partial(usage, task="guardrail"), reason=reason, state=state,
                     preferred=language if policy or not automatic or language in {"te", "kn"} else None,
                 )
                 if decision:

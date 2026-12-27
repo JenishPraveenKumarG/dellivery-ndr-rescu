@@ -25,6 +25,17 @@ class GuardrailTest(unittest.TestCase):
         self.assertIsNone(check_reply("tomorrow evening", None, None))
         self.assertIsNone(check_reply("not angry anymore, tomorrow evening", None, None))
 
+    def test_address_topic_context(self):
+        model = Mock()
+        model.structured.return_value = "unrelated"
+        result = check_reply("who is the prime minister ?", model, None, reason="ADDRESS_ISSUE")
+        self.assertEqual(result[0], "off_topic")
+        self.assertIn("landmark", json.loads(model.structured.call_args.args[0])["expected_reply"])
+        model.structured.return_value = "delivery"
+        self.assertIsNone(check_reply("Why do you need my address?", model, None, reason="ADDRESS_ISSUE"))
+        self.assertIsNone(check_reply("Near the blue gate", model, None, reason="ADDRESS_ISSUE"))
+        self.assertEqual(model.structured.call_count, 2)
+
     def test_topic_boundary(self):
         model = Mock()
         model.structured.return_value = "unrelated"
