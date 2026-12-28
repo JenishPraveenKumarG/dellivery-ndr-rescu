@@ -24,7 +24,7 @@ from app.api.customer import CustomerReply, chat_reply, chat_view
 from app.db import ai_usage, repo
 from app.worker.reminders import handoff
 from app.db.schema import open_database
-from app.tms.client import TmsClient, TmsError
+from app.tms.client import LOCAL_URL, TmsClient, TmsError
 from app.worker.ndr_sync import queue_sync, sync_status
 
 
@@ -482,6 +482,7 @@ def overview(request: Request, source: Literal["sandbox", "pilot"] = "sandbox"):
     if usage is not None:
         add_rescue_cost(usage, metrics["delivered"])
     return {
+        "local_simulation": request.app.state.agent.base_url == LOCAL_URL,
         "metrics": metrics,
         "reasons": dict(Counter(row["reason"] or "UNKNOWN" for row in rows)),
         "states": dict(Counter(row["state"] for row in rows)),
@@ -588,6 +589,9 @@ def shipment_detail(request: Request, ndr_id: str, source: Literal["sandbox", "p
                 ).fetchone()
                 case["shipment"] = shipment_summary(json.loads(payload[0]))
                 if case["id"] is not None:
+                    if request.app.state.agent.base_url == LOCAL_URL and case["state"] == "resolved":
+                        from app.tms.local import outcome_choices, read_shipment
+                        case["local_outcomes"] = outcome_choices(read_shipment(database, case["awb"])["status"])
                     return with_conversation(database, case)
         if not case:
             raise HTTPException(404, "Case not found.")
@@ -787,6 +791,36 @@ def staff_reply(case_id: int, body: CustomerReply, request: Request):
     return {"state": "staff"}
 
 
+class CourierOutcome(BaseModel):
+    status: Literal["DELIVERED", "ATTEMPT_FAILED", "RETURNED_TO_ORIGIN"]
+
+
+@router.post("/cases/{case_id}/local-outcome")
+def simulate_delivery(case_id: int, body: CourierOutcome, request: Request):
+    if request.app.state.agent.base_url != LOCAL_URL:
+        raise HTTPException(404, "Local simulation only.")
+    from app.tms.local import courier_outcome
+
+    with staff_database(request) as (database, tenant), database:
+        database.execute("BEGIN IMMEDIATE")
+        case = load_case(database, tenant, case_id)
+        if case["state"] != "resolved":
+            raise HTTPException(409, "Verify the shipment update before recording an outcome.")
+        try:
+            courier_outcome(database, case["awb"], body.status, case_id)
+        except TmsError as error:
+            raise HTTPException(error.status, "This outcome is unavailable for the shipment.") from None
+        save_delivery_check(database, case_id, body.status)
+    return {"delivery_status": body.status}
+
+
+def save_delivery_check(database, case_id, status):
+    database.execute(
+        """INSERT INTO delivery_checks VALUES (?, ?)
+           ON CONFLICT (conversation_id) DO UPDATE SET status = excluded.status""", (case_id, status),
+    )
+
+
 @router.post("/cases/{case_id}/check-delivery")
 def check_delivery(case_id: int, request: Request):
     with staff_database(request) as (database, tenant):
@@ -797,8 +831,5 @@ def check_delivery(case_id: int, request: Request):
         if not isinstance(status, str) or not status:
             raise HTTPException(502, "Dellivery did not return a shipment status.")
         with database:
-            database.execute(
-                """INSERT INTO delivery_checks VALUES (?, ?)
-                   ON CONFLICT (conversation_id) DO UPDATE SET status = excluded.status""", (case_id, status),
-            )
+            save_delivery_check(database, case_id, status)
     return {"delivery_status": status}

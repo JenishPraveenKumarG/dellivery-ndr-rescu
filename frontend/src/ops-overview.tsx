@@ -4,6 +4,7 @@ const colors = ['#4a58e9', '#24a894', '#a070e4', '#ed943d', '#e46584', '#7d8ca8'
 const lookup = new Intl.NumberFormat('en-IN')
 const dayLabel = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 export type OverviewData = {
+  local_simulation?: boolean
   metrics: {
     total_cases: number; contacted: number; resolved: number; rescued_percent: number | null
     delivered: number; known_outcomes: number; contacted_shipments: number; unsuccessful: number

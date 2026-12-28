@@ -27,6 +27,9 @@ def retry_delay(value):
             return 0
 
 
+LOCAL_URL = "local://pilot"
+
+
 class TmsClient:
     def __init__(self, base_url, key, db_path=None):
         self.base_url = base_url.rstrip("/")
@@ -35,6 +38,9 @@ class TmsClient:
         self.db_path = db_path
 
     def request(self, path, body=None, operation_key=None, *, probe=False):
+        if self.base_url == LOCAL_URL:
+            from app.tms.local import request
+            return request(self.db_path, path, body, operation_key)
         headers = {"Authorization": f"Bearer {self.key}", "Accept": "application/json"}
         if body is not None:
             if not operation_key and not probe:

@@ -1,5 +1,30 @@
 # Dellivery NDR Rescue
 
+## Local pilot simulator (dev branch)
+
+Run the queue, customer chat and simulated transport system entirely on loopback. From the repository root, after installing the [backend dependencies](#local-setup):
+
+```sh
+.venv/bin/python -m scripts.local_demo
+```
+
+In a second terminal:
+
+```sh
+npm --prefix frontend install
+BACKEND_URL=http://127.0.0.1:8000 npm --prefix frontend run dev
+```
+
+Open [local Admin](http://127.0.0.1:5173/ops) and use **admin** and the temporary password printed in the backend terminal. Look for **Local simulation**. The [customer chat](http://127.0.0.1:5173/chat) is also enabled. Use the local simulator source in the queue to open writable shipments.
+
+- **Data:** The launcher reads the supplied 2,000-row pilot pack from disk. If missing, it creates five fictional cases. You can also supply `--fixture /path/to/ndr_events.jsonl`. Keep the pack and SQLite files private. They contain shipment details. The launcher binds only to localhost.
+- **Persistence:** Restarting resumes the same run. Use `.venv/bin/python -m scripts.local_demo --run round2` after stopping the backend for a fresh queue, history and metrics. Change the run name each time you want an empty history. Earlier runs stay under `.ndr-output/local/`.
+- **Try it:** In Scenarios, pick Customer unreachable. Type “Tomorrow morning” or “Day after tomorrow evening” and confirm with “yes”. Choose a non-Sunday date. Offline scheduling recognizes simple English day and slot phrases. Try “Return parcel” then “yes” on a refusal. STOP opts out. Address rerouting still requires staff review.
+- **Courier controls:** Open Case queue → Resolved → select a shipment → Simulate courier outcome. Choose Delivered, Attempt failed or Returned to origin. The timeline and dashboard use the simulated result. Final outcomes lock. A return request can only finish as returned to origin. Check delivery reads back the saved local state.
+- **Boundaries:** The isolated launcher uses local rules without hosted model keys or provider calls. Browser speech may require internet. Pincodes are serviceable when present in the imported pack. Payment switching is simulated with a non-payable placeholder link. Model costs stay unavailable without usage. Demo outcomes are fictional. The normal app entry point keeps its configured TMS.
+- **Test:** `.venv/bin/python -m unittest tests.test_local_tms` uses a temporary database and fictional shipments.
+
+
 When a delivery fails, Dellivery NDR Rescue asks the customer what to do next in their language. Customers can reschedule, correct an address, switch from cash to prepaid or confirm a return. Staff can take over in the ops console. We check the transport management system (TMS) before reporting a successful update.
 
 **[Open the live demo](https://dellivery-ndr-rescue-sandy.vercel.app/) · [Admin](https://dellivery-ndr-rescue-sandy.vercel.app/ops) · [Architecture](docs/ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Deployment and testing](docs/deployment.md)**

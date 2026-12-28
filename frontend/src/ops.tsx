@@ -34,6 +34,7 @@ type Case = {
   id: number | null; ndr_id: string; awb: string; reason: string | null; state: string; delivery_status: string | null }
 type Entry = { label: string; text: string; created_at: string; tone?: string; key: string }
 type Detail = Case & {
+  local_outcomes?: string[]
   address_review?: { original: Record<string, string>, proposed: Record<string, string>, cursor: number }
   messages: { actor: string; text: string; created_at: string }[]
   timeline: { event: string; detail: string; created_at: string }[]
@@ -243,6 +244,16 @@ function CaseDetail({ detail, close, busy, onAction, openCall }: {
         {checking ? 'Checking…' : 'Check delivery'}
       </button>
     </div>
+    {detail.local_outcomes && detail.local_outcomes.length > 0 && <fieldset className="local-courier">
+      <legend>Simulate courier outcome</legend>
+      {detail.local_outcomes.map(outcome => {
+        const label = outcome === 'DELIVERED' ? 'Delivered' : outcome === 'ATTEMPT_FAILED' ? 'Attempt failed' : 'Returned to origin'
+        return <button key={outcome} type="button" className="secondary" disabled={busy || checking}
+          onClick={async () => {
+            if (await onAction('local-outcome', {status: outcome})) setChecked(null)
+          }}>{label}</button>
+      })}
+    </fieldset>}
     {checkError && <p role="alert" className="error">{checkError}</p>}
     <nav className="detail-tabs" aria-label="Case views">
       <button type="button" aria-pressed={tab === 'messages'} onClick={() => { setTab('messages') }}>Conversation</button>
@@ -428,6 +439,7 @@ function Ops() {
   const [view, setView] = useState<OpsView>('overview')
   const tourSeen = 'ops-tour-seen-v1'
   const [tourIndex, setTourIndex] = useState<number | null>(null)
+  const [simulation, setSimulation] = useState(false)
   const [source, setSource] = useState<Source>('sandbox')
   const [auditCase, setAuditCase] = useState<number | null>(null)
   function showAudit(id: number | null) {
@@ -497,7 +509,10 @@ function Ops() {
           if (active) setCosts(next)
         } else if (view === 'overview') {
           const next = await api<OverviewData>(`/overview?source=${source}`)
-          if (active) setOverview(next)
+          if (active) {
+            setSimulation(Boolean(next.local_simulation))
+            setOverview(next)
+          }
         } else {
           const [next, current] = await Promise.all([
             api<Queue>(`/cases?${queryKey}`),
@@ -603,6 +618,7 @@ function Ops() {
         <button type="button" className={view === 'brands' ? 'active' : ''} aria-current={view === 'brands' ? 'page' : undefined}
           onClick={() => { setError(''); close(); setView('brands') }}><span aria-hidden="true">⚙</span><span>Brand rules</span></button>
       </nav>
+      {simulation && <strong className="demo-pill">Local simulation</strong>}
       <div className="profile">
         <span className="profile-mark" aria-hidden="true">A</span>
         <div><strong>Admin</strong><small>Operations</small></div>
@@ -623,7 +639,8 @@ function Ops() {
             setSource(event.target.value as Source); setOverview(null); setQueueResult(null)
             setReason(''); setState(''); setSearch(''); setPage(1); setError(''); close()
           }}>
-            <option value="sandbox">Live sandbox</option><option value="pilot">Pilot dataset</option>
+            <option value="sandbox">{simulation ? 'Local simulator' : 'Live sandbox'}</option>
+            {!simulation && <option value="pilot">Pilot dataset</option>}
           </select>}
           {view === 'overview' && overview?.ai_usage && <FinanceWarning usage={overview.ai_usage}/>}
           {view === 'overview' && <button type="button" className="replay-tour" onClick={() => tourStep(0)}>
@@ -687,7 +704,7 @@ function Ops() {
               : <CaseDetail key={detail.ndr_id} detail={detail} close={close} busy={busy}
                   openCall={() => { setCallCase(detail); close(); setView('scenarios') }}
                   onAction={(name, body) => caseAction('/cases/' + detail.id + '/' + name, body,
-                    name === 'approve-address' ? 'Approval recorded. Check the case status for verification.' : name === 'takeover' ? 'Assistant paused. You can now reply.' : 'Staff reply sent.')} />)
+                    name === 'local-outcome' ? 'Simulated delivery outcome saved.' : name === 'approve-address' ? 'Approval recorded. Check the case status for verification.' : name === 'takeover' ? 'Assistant paused. You can now reply.' : 'Staff reply sent.')} />)
               : <div className="detail-placeholder"><h2>{error ? 'Case unavailable' : 'Opening case…'}</h2>
                 <button className="quiet" onClick={close}>Back to queue</button></div>}
           </CaseDrawer>}

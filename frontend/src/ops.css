@@ -1397,3 +1397,15 @@ dialog.ops-tour {
   }
   .scenario-chat.keyboard-open .scenario-transcript { min-height: 0; overscroll-behavior: contain; }
 }
+
+.local-courier {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+  border: 1px solid #ccd4ed;
+  border-radius: 12px;
+  background: #f5f7ff;
+}
+.local-courier legend { font-weight: 650; color: #243981; }
+.local-courier button { padding: 8px 12px; border-radius: 8px; }
